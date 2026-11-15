@@ -1,11 +1,22 @@
-
 from fastapi import FastAPI
-from app.api.routers import hotels, rooms, bookings
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.routers import bookings, guests
+from app.core.errors import register_error_handlers
 
 app = FastAPI(
     title="Полярная звезда",
     description="Система управления сетью мини-отелей",
-    version="0.1.0"
+    version="0.1.0",
+)
+
+register_error_handlers(app)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -19,6 +30,5 @@ def health_check():
     return {"status": "ok"}
 
 
-app.include_router(hotels.router)
-app.include_router(rooms.router)
 app.include_router(bookings.router)
+app.include_router(guests.router)
