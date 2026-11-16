@@ -5,6 +5,7 @@ from ..schemas.booking import (
     BookingResponse,
     BookingListItem,
     BookingFilter,
+    BookingUpdate,
 )
 from ..schemas.guest import GuestCreate, GuestResponse
 from ..schemas.room import AvailableRoomResponse
@@ -19,4 +20,5 @@ __all__ = [
     "GuestCreate",
     "GuestResponse",
     "AvailableRoomResponse",
+    "BookingUpdate",
 ]

@@ -1,19 +1,27 @@
 from datetime import datetime
 from fastapi import APIRouter, Depends, status, Query
 from sqlalchemy.orm import Session
+from app.core.exceptions import InvalidDateRangeException
 
 from app.db.session import get_db
+
 from app.api.schemas.booking import (
     BookingCreate, BookingResponse, BookingShortResponse,
-    BookingUpdateDates, BookingListItem, BookingFilter,
+    BookingUpdateDates, BookingUpdate, BookingListItem, BookingFilter,
 )
 from app.api.schemas.room import AvailableRoomResponse
+
 from app.commands.bookings import (
-    CreateBooking, create_booking, cancel_booking, get_booking,
-    confirm_booking, check_in_booking, check_out_booking, change_dates,
+    CreateBooking, UpdateBooking,
+    create_booking, cancel_booking, get_booking,
+    confirm_booking, check_in_booking, check_out_booking,
+    change_dates, update_booking,
 )
+from app.commands.guests import CreateGuest
+ 
 from app.queries.rooms import find_available_rooms
 from app.queries.bookings import list_bookings
+
 
 router = APIRouter(prefix="/bookings", tags=["Бронирования"])
 
@@ -25,6 +33,8 @@ def available_rooms(
     hotel_id: int | None = None, wishes: str | None = None,
     db: Session = Depends(get_db),
 ):
+    if check_out <= check_in:
+        raise InvalidDateRangeException()
     return find_available_rooms(db, check_in, check_out, guests_count, hotel_id, wishes)
 
 
@@ -35,18 +45,15 @@ def index(filter: BookingFilter = Depends(), db: Session = Depends(get_db)):
 
 @router.post("", response_model=BookingResponse, status_code=status.HTTP_201_CREATED)
 def create(payload: BookingCreate, db: Session = Depends(get_db)):
-    guest_id = payload.guest_id
-    if guest_id is None and payload.guest is not None:
-        from app.commands.guests import CreateGuest, create_guest
-        guest_id = create_guest(db, CreateGuest(**payload.guest.model_dump()))["id"]
-
     cmd = CreateBooking(
-        guest_id=guest_id, room_id=payload.room_id,
+        guest_id=payload.guest_id,
+        room_id=payload.room_id,
         check_in=datetime.combine(payload.check_in, datetime.min.time()),
         check_out=datetime.combine(payload.check_out, datetime.min.time()),
         guests_count=payload.guests_count,
     )
-    result = create_booking(db, cmd)
+    guest_cmd = CreateGuest(**payload.guest.model_dump()) if payload.guest else None
+    result = create_booking(db, cmd, guest_cmd=guest_cmd)
     return get_booking(db, result["id"])
 
 
@@ -82,3 +89,19 @@ def update_dates(booking_id: int, payload: BookingUpdateDates, db: Session = Dep
 @router.post("/{booking_id}/cancel", status_code=status.HTTP_204_NO_CONTENT)
 def cancel(booking_id: int, db: Session = Depends(get_db)):
     cancel_booking(db, booking_id)
+ 
+
+@router.put("/{booking_id}", response_model=BookingResponse)
+def update(
+    booking_id: int,
+    payload: BookingUpdate,
+    db: Session = Depends(get_db),
+):
+    cmd = UpdateBooking(
+        check_in=datetime.combine(payload.check_in, datetime.min.time()) if payload.check_in else None,
+        check_out=datetime.combine(payload.check_out, datetime.min.time()) if payload.check_out else None,
+        guests_count=payload.guests_count,
+        room_id=payload.room_id,
+    )
+    update_booking(db, booking_id, cmd)
+    return get_booking(db, booking_id)

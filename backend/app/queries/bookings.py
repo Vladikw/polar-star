@@ -20,7 +20,7 @@ def list_bookings(db: Session, guest_id=None, hotel_id=None, status=None,
         conditions.append("b.check_in >= :check_in_from")
         params["check_in_from"] = check_in_from
     if check_in_to is not None:
-        conditions.append("b.check_in <= :check_in_to")
+        conditions.append("b.check_in < (:check_in_to + INTERVAL '1 day')")
         params["check_in_to"] = check_in_to
 
     where = " WHERE " + " AND ".join(conditions) if conditions else ""

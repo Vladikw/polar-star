@@ -15,12 +15,18 @@ class BookingCreate(BaseModel):
     guest: GuestCreate | None = None
 
     @model_validator(mode="after")
-    def validate_booking(self):
+    def validate_dates(self):
         if self.check_out <= self.check_in:
             raise ValueError("Дата выезда должна быть позже даты заезда")
-        if (self.guest_id is None) == (self.guest is None):
-            raise ValueError("Укажите либо существующего гостя, либо данные нового гостя")
+
+        if self.guest_id is None and self.guest is None:
+            raise ValueError("Укажите существующего гостя или данные нового гостя")
+
+        if self.guest_id is not None and self.guest is not None:
+            raise ValueError("Укажите либо guest_id, либо данные нового гостя")
+
         return self
+ 
 
  
 class BookingUpdateDates(BaseModel):
@@ -33,7 +39,36 @@ class BookingUpdateDates(BaseModel):
             raise ValueError("Дата выезда должна быть позже даты заезда")
         return self
 
+
+class BookingUpdate(BaseModel):
+    check_in: date | None = None
+    check_out: date | None = None
+    guests_count: int | None = Field(default=None, ge=1)
+    room_id: int | None = Field(default=None, gt=0)
+
+    # хотя бы одно поле
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if all(
+            v is None
+            for v in (
+                self.check_in,
+                self.check_out,
+                self.guests_count,
+                self.room_id,
+            )
+        ):
+            raise ValueError("Укажите хотя бы одно поле для изменения")
+
+        if self.check_in and self.check_out and self.check_out <= self.check_in:
+            raise ValueError("Дата выезда должна быть позже даты заезда")
+
+        if (self.check_in is None) != (self.check_out is None):
+            raise ValueError("Укажите обе даты: check_in и check_out")
+
+        return self
  
+
 class BookingShortResponse(BaseModel):
     id: int
     number: str

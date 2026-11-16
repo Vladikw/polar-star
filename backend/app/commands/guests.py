@@ -12,7 +12,7 @@ class CreateGuest(BaseModel):
     consent_pd: bool = False
 
 
-def create_guest(db: Session, cmd: CreateGuest) -> dict:
+def create_guest(db: Session, cmd: CreateGuest, *, commit: bool = True) -> dict:
     row = db.execute(
         text("""
             INSERT INTO guests
@@ -25,5 +25,6 @@ def create_guest(db: Session, cmd: CreateGuest) -> dict:
         """),
         cmd.model_dump(),
     ).mappings().one()
-    db.commit()
+    if commit:
+        db.commit()
     return dict(row)
