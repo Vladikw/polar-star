@@ -1,0 +1,12 @@
+<svg width="140" height="140" viewBox="0 0 140 140" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<circle cx="70" cy="70" r="70" fill="#162C43"/>
+<use xlink:href="#stroke0_7_157" fill="#D9D9D9"/>
+<mask id="stroke1_7_157" maskUnits="userSpaceOnUse" x="22" y="21" width="97" height="97" fill="black">
+<rect fill="white" x="22" y="21" width="97" height="97"/>
+<use xlink:href="#stroke0_7_157"/>
+</mask>
+<path d="M66.3698 62.6088L50.4327 49.8109L62.9734 65.8083L23 69.5L62.9734 73.1917L50.4327 89.1891L66.3698 76.3912L70.5 117L74.6302 76.3912L90.5673 89.1891L78.0266 73.1917L118 69.5L78.0266 65.8083L90.5673 49.8109L74.6302 62.6088L70.5 22L66.3698 62.6088Z" stroke-width="6" stroke="#AC9F96" mask="url(#stroke1_7_157)"/>
+<defs>
+<path id="stroke0_7_157" d="M50.4327 49.8109L66.3698 62.6088L70.5 22L74.6302 62.6088L90.5673 49.8109L78.0266 65.8083L118 69.5L78.0266 73.1917L90.5673 89.1891L74.6302 76.3912L70.5 117L66.3698 76.3912L50.4327 89.1891L62.9734 73.1917L23 69.5L62.9734 65.8083L50.4327 49.8109Z"/>
+</defs>
+</svg>

@@ -1,8 +1,9 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routers import bookings, guests
+from app.api.routers import bookings, guests, hotels
 from app.core.errors import register_error_handlers
+
 
 app = FastAPI(
     title="Полярная звезда",
@@ -32,3 +33,4 @@ def health_check():
 
 app.include_router(bookings.router)
 app.include_router(guests.router)
+app.include_router(hotels.router)
