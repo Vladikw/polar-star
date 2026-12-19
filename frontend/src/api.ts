@@ -47,3 +47,56 @@ export async function findRooms(params: {
   }
   return res.json();
 }
+
+
+export type BookingCreateData = {
+  room_ids: number[];
+  check_in: string;
+  check_out: string;
+  guests_count: number;
+  guest: {
+    last_name: string;
+    first_name: string;
+    middle_name: string | null;
+    phone: string;
+    email: string | null;
+    consent_pd: boolean;
+  };
+};
+
+export type Booking = {
+  id: number;
+  number: string;
+  guest_id: number;
+  room_ids: number[];
+  check_in: string;
+  check_out: string;
+  guests_count: number;
+  total_cost: string;
+  status: string;
+};
+
+export async function createBooking(
+  data: BookingCreateData,
+): Promise<Booking> {
+  const res = await fetch(`${API_URL}/bookings`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(data),
+  });
+
+  if (!res.ok) {
+    const error = await res.json().catch(() => null);
+
+    const message =
+      error?.error?.message ??
+      (typeof error?.detail === 'string' ? error.detail : null) ??
+      'Не удалось создать бронирование. Попробуйте ещё раз.';
+
+    throw new Error(message);
+  }
+
+  return res.json();
+}

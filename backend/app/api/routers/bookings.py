@@ -15,7 +15,7 @@ from app.commands.bookings import (
     CreateBooking, UpdateBooking,
     create_booking, cancel_booking, get_booking,
     confirm_booking, check_in_booking, check_out_booking,
-    change_dates, update_booking,
+    change_dates, update_booking, recalculate_booking_cost,
 )
 from app.commands.guests import CreateGuest
  
@@ -47,7 +47,7 @@ def index(filter: BookingFilter = Depends(), db: Session = Depends(get_db)):
 def create(payload: BookingCreate, db: Session = Depends(get_db)):
     cmd = CreateBooking(
         guest_id=payload.guest_id,
-        room_id=payload.room_id,
+        room_ids=payload.room_ids,
         check_in=datetime.combine(payload.check_in, datetime.min.time()),
         check_out=datetime.combine(payload.check_out, datetime.min.time()),
         guests_count=payload.guests_count,
@@ -72,9 +72,9 @@ def check_in(booking_id: int, db: Session = Depends(get_db)):
     check_in_booking(db, booking_id)
 
 
-@router.post("/{booking_id}/check-out", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/{booking_id}/check-out")
 def check_out(booking_id: int, db: Session = Depends(get_db)):
-    check_out_booking(db, booking_id)
+    return check_out_booking(db, booking_id)
 
 
 @router.put("/{booking_id}/dates", status_code=status.HTTP_204_NO_CONTENT)
@@ -105,3 +105,8 @@ def update(
     )
     update_booking(db, booking_id, cmd)
     return get_booking(db, booking_id)
+
+
+@router.post("/{booking_id}/recalculate")
+def recalculate(booking_id: int, db: Session = Depends(get_db)):
+    return recalculate_booking_cost(db, booking_id)

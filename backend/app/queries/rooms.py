@@ -40,7 +40,7 @@ def find_available_rooms(
                   JOIN bookings b ON b.id = br.booking_id
                   JOIN booking_statuses bs ON bs.id = b.status_id
                   WHERE br.room_id = r.id
-                    AND bs.title <> 'Отменено'
+                    AND bs.title NOT IN ('Отменено', 'Завершено')
                     AND b.check_in < :check_out
                     AND b.check_out > :check_in
               )
@@ -75,7 +75,7 @@ def is_room_free(
             JOIN bookings b ON b.id = br.booking_id
             JOIN booking_statuses bs ON bs.id = b.status_id
             WHERE br.room_id = :room_id
-              AND bs.title <> 'Отменено'
+              AND bs.title NOT IN ('Отменено', 'Завершено')
               AND b.check_in < :check_out
               AND b.check_out > :check_in
             LIMIT 1
