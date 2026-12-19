@@ -15,6 +15,7 @@ class RoomSearchRequest(BaseModel):
         if self.check_out <= self.check_in:
             raise ValueError("Дата выезда должна быть позже даты заезда")
         return self
+
  
 class AvailableRoomResponse(BaseModel):
     room_id: int
@@ -26,3 +27,13 @@ class AvailableRoomResponse(BaseModel):
     room_type: str
     capacity: int
     total_cost: Decimal
+
+
+class FloorPlanRoomResponse(BaseModel):
+    room_id: int
+    number: str
+    floor: int
+    plan_position: str | None
+    room_type: str
+    capacity: int
+    is_free: bool
