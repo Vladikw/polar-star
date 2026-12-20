@@ -15,6 +15,7 @@ def search_guests(db: Session, query: str) -> list[dict]:
     ).mappings().all()
     return [dict(row) for row in rows]
 
+
 def get_guest_history(db: Session, guest_id: int) -> list[dict] | None:
     # Проверка на существование гостя
     guest = db.execute(

@@ -94,13 +94,18 @@ def is_room_free(
     check_out: datetime,
 ) -> bool:
     busy = db.execute(
-        text(f"SELECT 1 WHERE {_busy(':room_id')}"),
-        {
-            "room_id": room_id,
-            "check_in": check_in,
-            "check_out": check_out,
-            "cancelled_status_id": BOOKING_STATUS_CANCELLED,
-        },
+        text("""
+            SELECT 1
+            FROM booking_rooms br
+            JOIN bookings b ON b.id = br.booking_id
+            JOIN booking_statuses bs ON bs.id = b.status_id
+            WHERE br.room_id = :room_id
+              AND bs.title NOT IN ('Отменено', 'Завершено')
+              AND b.check_in < :check_out
+              AND b.check_out > :check_in
+            LIMIT 1
+        """),
+        {"room_id": room_id, "check_in": check_in, "check_out": check_out},
     ).first()
 
     return busy is None

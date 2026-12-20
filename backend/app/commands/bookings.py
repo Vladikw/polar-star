@@ -21,9 +21,10 @@ from app.core.exceptions import (
     EmployeeNotFoundException,
 )
  
+
 class CreateBooking(BaseModel):
     guest_id: int | None = None
-    room_id: int
+    room_ids: list[int] = Field(min_length=1)
     check_in: datetime
     check_out: datetime
     guests_count: int = Field(gt=0)
@@ -33,8 +34,11 @@ class CreateBooking(BaseModel):
     def check_dates(self):
         if self.check_out <= self.check_in:
             raise ValueError("Дата выезда должна быть позже даты заезда")
-        return self
-        
+
+        if len(self.room_ids) != len(set(self.room_ids)):
+            raise ValueError("Нельзя выбрать один номер несколько раз")
+
+        return self      
 
 class UpdateBooking(BaseModel):
     check_in: datetime | None = None
@@ -51,105 +55,164 @@ class UpdateBooking(BaseModel):
         return self
 
 
-def create_booking(db: Session, cmd: CreateBooking, guest_cmd: "GuestCreate | None" = None) -> dict:
+def create_booking(
+    db: Session,
+    cmd: CreateBooking,
+    guest_cmd: "GuestCreate | None" = None,
+) -> dict:
+
+    # 1. Проверяем или создаём гостя
     if guest_cmd is not None:
         if not guest_cmd.consent_pd:
             raise ConsentRequiredException()
+
         guest_row = db.execute(text("""
             INSERT INTO guests
-                (last_name, first_name, middle_name, phone, email, consent_pd, consent_date)
+                (last_name, first_name, middle_name, phone, email,
+                 consent_pd, consent_date)
             VALUES
                 (:last_name, :first_name, :middle_name, :phone, :email,
                  :consent_pd,
-                 CASE WHEN CAST(:consent_pd AS BOOLEAN) THEN CURRENT_TIMESTAMP END)
+                 CASE WHEN CAST(:consent_pd AS BOOLEAN)
+                      THEN CURRENT_TIMESTAMP END)
             RETURNING id
         """), guest_cmd.model_dump()).mappings().one()
+
         guest_id = guest_row["id"]
+
     else:
         guest_id = cmd.guest_id
-        guest = db.execute(
-            text("SELECT consent_pd FROM guests WHERE id = :guest_id"),
-            {"guest_id": guest_id},
-        ).mappings().first()
+
+        guest = db.execute(text("""
+            SELECT consent_pd
+            FROM guests
+            WHERE id = :guest_id
+        """), {"guest_id": guest_id}).mappings().first()
+
         if guest is None:
             raise GuestNotFoundException()
+
         if not guest["consent_pd"]:
             raise ConsentRequiredException()
- 
-    room = db.execute(
+
+    # 2. Блокируем все выбранные номера.
+    # Сортировка нужна для уменьшения риска взаимных блокировок.
+    room_ids = sorted(cmd.room_ids)
+
+    from sqlalchemy import bindparam
+
+    rooms = db.execute(
         text("""
             SELECT r.id, rt.capacity, rt.base_rate, rt.season_coeff
             FROM rooms r
             JOIN room_types rt ON rt.id = r.room_type_id
-            WHERE r.id = :room_id
+            WHERE r.id IN :room_ids
+            ORDER BY r.id
             FOR UPDATE OF r
-        """),
-        {"room_id": cmd.room_id},
-    ).mappings().first()
-    if room is None:
-        raise RoomNotFoundException()
-    if cmd.guests_count > room["capacity"]:
-        raise CapacityExceededException()
- 
-    if not is_room_free(db, cmd.room_id, cmd.check_in, cmd.check_out):
-        raise RoomNotAvailableException(cmd.room_id)
- 
-    total_cost = calc_cost(
-        room["base_rate"], room["season_coeff"], cmd.check_in, cmd.check_out
-    )
-    number = f"BR-{datetime.now():%Y%m%d}-{uuid.uuid4().hex[:6].upper()}"
- 
+        """).bindparams(bindparam("room_ids", expanding=True)),
+        {"room_ids": room_ids},
+    ).mappings().all()
 
-    booking_id = db.execute(
-        text("""
-            INSERT INTO bookings
-                (guest_id, created_by_id, status_id, source_id, number,
-                 check_in, check_out, guests_count, total_cost)
-            VALUES
-                (:guest_id, :created_by_id,
-                 (SELECT id FROM booking_statuses WHERE title = 'Создано'),
-                 (SELECT id FROM booking_sources WHERE title = 'Администратор'),
-                 :number, :check_in, :check_out, :guests_count, :total_cost)
-            RETURNING id
-        """),
-        {
-            "guest_id": guest_id,
-            "created_by_id": cmd.created_by_id,
-            "number": number,
+    # 3. Проверяем, что все номера существуют
+    if len(rooms) != len(room_ids):
+        raise RoomNotFoundException()
+
+    # 4. Проверяем общую вместимость выбранных номеров
+    total_capacity = sum(room["capacity"] for room in rooms)
+
+    if cmd.guests_count > total_capacity:
+        raise CapacityExceededException()
+
+    # 5. Проверяем доступность каждого номера
+    for room_id in room_ids:
+        if not is_room_free(
+            db, room_id, cmd.check_in, cmd.check_out
+        ):
+            raise RoomNotAvailableException(room_id)
+
+    # 6. Рассчитываем стоимость каждого номера
+    from decimal import Decimal
+
+    room_costs = []
+    total_cost = Decimal("0.00")
+
+    for room in rooms:
+        cost = calc_cost(
+            room["base_rate"],
+            room["season_coeff"],
+            cmd.check_in,
+            cmd.check_out,
+        )
+
+        room_costs.append({
+            "room_id": room["id"],
+            "cost": cost,
+        })
+
+        total_cost += cost
+
+    # 7. Создаём одно бронирование
+    number = (
+        f"BR-{datetime.now():%Y%m%d}-"
+        f"{uuid.uuid4().hex[:6].upper()}"
+    )
+
+    booking_id = db.execute(text("""
+        INSERT INTO bookings
+            (guest_id, created_by_id, status_id, source_id,
+             number, check_in, check_out, guests_count, total_cost)
+        VALUES
+            (:guest_id, :created_by_id,
+             (SELECT id FROM booking_statuses WHERE title = 'Создано'),
+             (SELECT id FROM booking_sources WHERE title = 'Администратор'),
+             :number, :check_in, :check_out, :guests_count, :total_cost)
+        RETURNING id
+    """), {
+        "guest_id": guest_id,
+        "created_by_id": cmd.created_by_id,
+        "number": number,
+        "check_in": cmd.check_in,
+        "check_out": cmd.check_out,
+        "guests_count": cmd.guests_count,
+        "total_cost": total_cost,
+    }).scalar_one()
+
+    # 8. Добавляем все номера в одно бронирование
+    for item in room_costs:
+        db.execute(text("""
+            INSERT INTO booking_rooms
+                (booking_id, room_id, cost, check_in, check_out, is_active)
+            VALUES (:booking_id, :room_id, :cost, :check_in, :check_out, TRUE)
+        """), {
+            "booking_id": booking_id,
+            "room_id": item["room_id"],
+            "cost": item["cost"],
             "check_in": cmd.check_in,
             "check_out": cmd.check_out,
-            "guests_count": cmd.guests_count,
-            "total_cost": total_cost,
-        },
-    ).scalar_one()
+        })
 
+    # 9. Записываем действие в журнал
+    db.execute(text("""
+        INSERT INTO event_logs
+            (employee_id, action_type, object_type,
+             object_id, new_value)
+        VALUES
+            (:employee_id, 'Создание', 'booking',
+             :object_id, :new_value)
+    """), {
+        "employee_id": cmd.created_by_id,
+        "object_id": booking_id,
+        "new_value": number,
+    })
 
-    db.execute(
-        text("""
-            INSERT INTO booking_rooms (booking_id, room_id, cost)
-            VALUES (:booking_id, :room_id, :cost)
-        """),
-        {"booking_id": booking_id, "room_id": cmd.room_id, "cost": total_cost},
-    )
-
-    # Журнал
-    db.execute(
-        text("""
-            INSERT INTO event_logs
-                (employee_id, action_type, object_type, object_id, new_value)
-            VALUES
-                (:employee_id, 'Создание', 'booking', :object_id, :new_value)
-        """),
-        {
-            "employee_id": cmd.created_by_id,
-            "object_id": booking_id,
-            "new_value": number,
-        },
-    )
-
-
+    # 10. Сохраняем всю операцию одной транзакцией
     db.commit()
-    return {"id": booking_id, "number": number, "total_cost": total_cost}
+
+    return {
+        "id": booking_id,
+        "number": number,
+        "total_cost": total_cost,
+    }
 
 def get_booking(db: Session, booking_id: int) -> dict:
     row = db.execute(
@@ -157,20 +220,19 @@ def get_booking(db: Session, booking_id: int) -> dict:
             SELECT
                 b.id,
                 b.number,
-
                 b.guest_id,
-                g.last_name AS guest_last_name,
-                g.first_name AS guest_first_name,
+                g.last_name   AS guest_last_name,
+                g.first_name  AS guest_first_name,
                 g.middle_name AS guest_middle_name,
-                g.phone AS guest_phone,
-                g.email AS guest_email,
+                g.phone       AS guest_phone,
+                g.email       AS guest_email,
 
-                h.id AS hotel_id,
-                h.name AS hotel_name,
-                h.address AS hotel_address,
+                (ARRAY_AGG(h.id      ORDER BY br.room_id))[1] AS hotel_id,
+                (ARRAY_AGG(h.name    ORDER BY br.room_id))[1] AS hotel_name,
+                (ARRAY_AGG(h.address ORDER BY br.room_id))[1] AS hotel_address,
 
-                br.room_id,
-                r.number AS room_number,
+                ARRAY_AGG(br.room_id ORDER BY br.room_id) AS room_ids,
+                ARRAY_AGG(r.number   ORDER BY br.room_id) AS room_numbers,
 
                 b.check_in,
                 b.check_out,
@@ -178,12 +240,10 @@ def get_booking(db: Session, booking_id: int) -> dict:
                 b.total_cost,
                 b.created_at,
 
-                bs.title AS status,
+                bs.title  AS status,
                 src.title AS booking_source,
                 resp.last_name || ' ' || resp.first_name AS responsible_name,
                 b.responsible_id
-                
-
             FROM bookings b
             JOIN guests g ON g.id = b.guest_id
             JOIN booking_statuses bs ON bs.id = b.status_id
@@ -192,8 +252,8 @@ def get_booking(db: Session, booking_id: int) -> dict:
             JOIN rooms r ON r.id = br.room_id
             JOIN hotels h ON h.id = r.hotel_id
             LEFT JOIN employees resp ON resp.id = b.responsible_id
-
             WHERE b.id = :id
+            GROUP BY b.id, g.id, bs.id, src.id, resp.id
         """),
         {"id": booking_id},
     ).mappings().first()
@@ -251,152 +311,483 @@ def confirm_booking(db: Session, booking_id: int) -> None:
         UPDATE bookings SET status_id = (SELECT id FROM booking_statuses WHERE title='Подтверждено')
         WHERE id=:id
     """), {"id": booking_id})
-    db.commit()
 
- 
+    db.execute(text("""
+        INSERT INTO event_logs (
+            employee_id, action_type, object_type, object_id,
+            old_value, new_value
+        )
+        VALUES (
+            NULL, 'Подтверждение', 'booking', :id,
+            'Создано', 'Подтверждено'
+        )
+    """), {"id": booking_id})
+
+    db.commit()
 
 def check_in_booking(db: Session, booking_id: int) -> None:
+    # 1. Проверяем бронирование
     row = db.execute(text("""
-        SELECT bs.title AS status FROM bookings b
-        JOIN booking_statuses bs ON bs.id = b.status_id
-        WHERE b.id = :id
-    """), {"id": booking_id}).mappings().first()
-    if row is None:
-        raise BookingNotFoundException()
-    if row["status"] != "Подтверждено":
-        raise ConflictException(f"Нельзя заселить бронь в статусе «{row['status']}»")
-
-    db.execute(text("""
-        UPDATE bookings SET status_id = (SELECT id FROM booking_statuses WHERE title='Исполняется')
-        WHERE id=:id
-    """), {"id": booking_id})
-
-    db.execute(text("""
-        UPDATE booking_rooms SET actual_in = NOW() WHERE booking_id = :id
-    """), {"id": booking_id})
-
-    db.execute(text("""
-        UPDATE rooms SET status_id = (SELECT id FROM room_statuses WHERE title='Занят')
-        WHERE id IN (SELECT room_id FROM booking_rooms WHERE booking_id = :id)
-    """), {"id": booking_id})
-
-    db.commit()
-
-
-
-def check_out_booking(db: Session, booking_id: int) -> None:
-    row = db.execute(text("""
-        SELECT bs.title AS status FROM bookings b
-        JOIN booking_statuses bs ON bs.id = b.status_id
-        WHERE b.id = :id
-    """), {"id": booking_id}).mappings().first()
-    if row is None:
-        raise BookingNotFoundException()
-    if row["status"] != "Исполняется":
-        raise ConflictException(f"Нельзя выселить бронь в статусе «{row['status']}»")
-
-    db.execute(text("""
-        UPDATE bookings SET status_id = (SELECT id FROM booking_statuses WHERE title='Завершено')
-        WHERE id=:id
-    """), {"id": booking_id})
-
-    db.execute(text("""
-        UPDATE booking_rooms SET actual_out = NOW() WHERE booking_id = :id
-    """), {"id": booking_id})
-
-    db.execute(text("""
-        UPDATE rooms SET status_id = (SELECT id FROM room_statuses WHERE title='Требует уборки')
-        WHERE id IN (SELECT room_id FROM booking_rooms WHERE booking_id = :id)
-    """), {"id": booking_id})
-
-    db.commit()
- 
-
-def update_booking(db: Session, booking_id: int, cmd: "UpdateBooking") -> None:
-    booking = db.execute(text("""
-        SELECT b.check_in, b.check_out, b.guests_count,
-               br.room_id, rt.capacity, rt.base_rate, rt.season_coeff,
-               bs.title AS status
+        SELECT bs.title AS status
         FROM bookings b
         JOIN booking_statuses bs ON bs.id = b.status_id
-        JOIN booking_rooms br ON br.booking_id = b.id
+        WHERE b.id = :id
+        FOR UPDATE OF b
+    """), {"id": booking_id}).mappings().first()
+
+    if row is None:
+        raise BookingNotFoundException()
+
+    if row["status"] != "Подтверждено":
+        raise ConflictException(
+            f"Нельзя заселить бронь в статусе «{row['status']}»"
+        )
+
+    # 2. Проверяем готовность номеров
+    rooms = db.execute(text("""
+        SELECT r.id, r.number, rs.title AS status
+        FROM booking_rooms br
+        JOIN rooms r ON r.id = br.room_id
+        JOIN room_statuses rs ON rs.id = r.status_id
+        WHERE br.booking_id = :id
+        FOR UPDATE OF r
+    """), {"id": booking_id}).mappings().all()
+
+    for room in rooms:
+        if room["status"] not in ("Свободен", "Требует уборки"):
+            raise ConflictException(
+                f"Номер {room['number']} недоступен. "
+                f"Текущий статус: {room['status']}"
+            )
+
+    # 3. Меняем статус бронирования
+    db.execute(text("""
+        UPDATE bookings
+        SET status_id = (
+            SELECT id FROM booking_statuses
+            WHERE title = 'Исполняется'
+        )
+        WHERE id = :id
+    """), {"id": booking_id})
+
+    # 4. Записываем время заселения
+    db.execute(text("""
+        UPDATE booking_rooms
+        SET actual_in = NOW()
+        WHERE booking_id = :id
+    """), {"id": booking_id})
+
+    # 5. Меняем статус номеров
+    db.execute(text("""
+        UPDATE rooms
+        SET status_id = (
+            SELECT id FROM room_statuses
+            WHERE title = 'Занят'
+        )
+        WHERE id IN (
+            SELECT room_id
+            FROM booking_rooms
+            WHERE booking_id = :id
+        )
+    """), {"id": booking_id})
+
+    # 6. Записываем событие в журнал
+    db.execute(text("""
+        INSERT INTO event_logs (
+            employee_id, action_type, object_type, object_id
+        )
+        VALUES (NULL, 'Заселение', 'booking', :id)
+    """), {"id": booking_id})
+
+    db.commit()
+
+
+def check_out_booking(db: Session, booking_id: int) -> dict:
+    row = db.execute(text("""
+        SELECT
+            bs.title AS status,
+            b.check_out AS planned_check_out,
+            b.total_cost
+        FROM bookings b
+        JOIN booking_statuses bs ON bs.id = b.status_id
+        WHERE b.id = :id
+        FOR UPDATE OF b
+    """), {"id": booking_id}).mappings().first()
+
+    if row is None:
+        raise BookingNotFoundException()
+
+    if row["status"] != "Исполняется":
+        raise ConflictException(
+            f"Нельзя выселить бронь в статусе «{row['status']}»"
+        )
+
+    # Записываем фактическое время выезда
+    db.execute(text("""
+        UPDATE booking_rooms
+        SET actual_out = NOW()
+        WHERE booking_id = :id
+    """), {"id": booking_id})
+
+    # Завершаем бронирование
+    db.execute(text("""
+        UPDATE bookings
+        SET status_id = (
+            SELECT id FROM booking_statuses
+            WHERE title = 'Завершено'
+        )
+        WHERE id = :id
+    """), {"id": booking_id})
+
+    # Номера отправляются на уборку
+    db.execute(text("""
+        UPDATE rooms
+        SET status_id = (
+            SELECT id FROM room_statuses
+            WHERE title = 'Требует уборки'
+        )
+        WHERE id IN (
+            SELECT room_id
+            FROM booking_rooms
+            WHERE booking_id = :id
+        )
+    """), {"id": booking_id})
+
+    # Получаем фактические даты и тарифы
+    rooms = db.execute(text("""
+        SELECT
+            br.actual_in,
+            br.actual_out,
+            rt.base_rate,
+            rt.season_coeff
+        FROM booking_rooms br
         JOIN rooms r ON r.id = br.room_id
         JOIN room_types rt ON rt.id = r.room_type_id
+        WHERE br.booking_id = :id
+    """), {"id": booking_id}).mappings().all()
+
+    if not rooms:
+        raise ConflictException("У бронирования нет номеров")
+
+    from decimal import Decimal
+
+    proposed_total = Decimal("0.00")
+
+    for room in rooms:
+        if room["actual_in"] is None or room["actual_out"] is None:
+            raise ConflictException(
+                "Не удалось определить фактические даты проживания"
+            )
+
+        proposed_total += calc_cost(
+            room["base_rate"],
+            room["season_coeff"],
+            room["actual_in"],
+            room["actual_out"],
+        )
+
+    actual_out = max(room["actual_out"] for room in rooms)
+
+    recalculation_required = (
+        actual_out.date() != row["planned_check_out"].date()
+    )
+    
+    db.execute(text("""
+        INSERT INTO event_logs (
+            employee_id, action_type, object_type, object_id,
+            old_value, new_value
+        )
+        VALUES (
+            NULL, 'Выселение', 'booking', :id,
+            'Исполняется', 'Завершено'
+        )
+    """), {"id": booking_id})
+
+    db.commit()
+
+    return {
+        "booking_id": booking_id,
+        "status": "Завершено",
+        "recalculation_required": recalculation_required,
+        "old_total_cost": row["total_cost"],
+        "proposed_total_cost": proposed_total,
+        "message": (
+            "Фактическая дата выезда отличается от плановой. "
+            "Предлагается пересчитать стоимость."
+            if recalculation_required
+            else "Перерасчёт стоимости не требуется."
+        ),
+    }
+
+def recalculate_booking_cost(db: Session, booking_id: int) -> dict:
+    booking = db.execute(text("""
+        SELECT b.total_cost, bs.title AS status
+        FROM bookings b
+        JOIN booking_statuses bs ON bs.id = b.status_id
         WHERE b.id = :id
+        FOR UPDATE OF b
     """), {"id": booking_id}).mappings().first()
 
     if booking is None:
         raise BookingNotFoundException()
 
-    new_check_in  = cmd.check_in  or booking["check_in"]
-    new_check_out = cmd.check_out or booking["check_out"]
-    new_guests    = cmd.guests_count if cmd.guests_count is not None else booking["guests_count"]
-    new_room_id   = cmd.room_id or booking["room_id"]
+    if booking["status"] != "Завершено":
+        raise ConflictException(
+            "Перерасчёт возможен только после выселения"
+        )
 
+    rooms = db.execute(text("""
+        SELECT
+            br.id AS booking_room_id,
+            br.actual_in,
+            br.actual_out,
+            rt.base_rate,
+            rt.season_coeff
+        FROM booking_rooms br
+        JOIN rooms r ON r.id = br.room_id
+        JOIN room_types rt ON rt.id = r.room_type_id
+        WHERE br.booking_id = :id
+    """), {"id": booking_id}).mappings().all()
+
+    from decimal import Decimal
+
+    new_total = Decimal("0.00")
+
+    for room in rooms:
+        if room["actual_in"] is None or room["actual_out"] is None:
+            raise ConflictException(
+                "Не удалось определить фактические даты проживания"
+            )
+
+        room_cost = calc_cost(
+            room["base_rate"],
+            room["season_coeff"],
+            room["actual_in"],
+            room["actual_out"],
+        )
+
+        new_total += room_cost
+
+        db.execute(text("""
+            UPDATE booking_rooms
+            SET cost = :cost
+            WHERE id = :id
+        """), {
+            "cost": room_cost,
+            "id": room["booking_room_id"],
+        })
+
+    old_total = booking["total_cost"]
+
+    db.execute(text("""
+        UPDATE bookings
+        SET total_cost = :total
+        WHERE id = :id
+    """), {
+        "total": new_total,
+        "id": booking_id,
+    })
+
+    db.execute(text("""
+        INSERT INTO event_logs (
+            employee_id, action_type, object_type,
+            object_id, old_value, new_value
+        )
+        VALUES (
+            NULL, 'Перерасчёт стоимости', 'booking',
+            :id, :old_value, :new_value
+        )
+    """), {
+        "id": booking_id,
+        "old_value": str(old_total),
+        "new_value": str(new_total),
+    })
+
+    db.commit()
+
+    return {
+        "booking_id": booking_id,
+        "old_total_cost": old_total,
+        "new_total_cost": new_total,
+        "message": "Стоимость бронирования пересчитана",
+    }
+
+
+
+def update_booking(db: Session, booking_id: int, cmd: "UpdateBooking") -> None:
+    booking = db.execute(text("""
+        SELECT b.check_in, b.check_out, b.guests_count,
+               bs.title AS status
+        FROM bookings b
+        JOIN booking_statuses bs ON bs.id = b.status_id
+        WHERE b.id = :id
+        FOR UPDATE OF b
+    """), {"id": booking_id}).mappings().first()
+
+    if booking is None:
+        raise BookingNotFoundException()
 
     if booking["status"] in ("Завершено", "Отменено"):
-        raise ConflictException(f"Нельзя изменить бронь в статусе «{booking['status']}»")
-     
+        raise ConflictException(
+            f"Нельзя изменить бронь в статусе «{booking['status']}»"
+        )
+
+    rooms = db.execute(text("""
+        SELECT br.id AS booking_room_id, br.room_id,
+               rt.capacity, rt.base_rate, rt.season_coeff
+        FROM booking_rooms br
+        JOIN rooms r ON r.id = br.room_id
+        JOIN room_types rt ON rt.id = r.room_type_id
+        WHERE br.booking_id = :id
+    """), {"id": booking_id}).mappings().all()
+
+    if not rooms:
+        raise ConflictException("У бронирования нет номеров")
+
+    new_check_in = cmd.check_in or booking["check_in"]
+    new_check_out = cmd.check_out or booking["check_out"]
+    new_guests = (
+        cmd.guests_count
+        if cmd.guests_count is not None
+        else booking["guests_count"]
+    )
+
+    new_room_id = cmd.room_id
+
+    if new_check_out <= new_check_in:
+        raise ConflictException("Дата выезда должна быть позже даты заезда")
+
     if booking["status"] == "Исполняется" and new_check_out <= datetime.now():
         raise ConflictException("Нельзя продлить бронь на прошедшие даты")
 
-    if booking["status"] == "Исполняется" and new_room_id != booking["room_id"]:
-        raise ConflictException("Для смены номера при заселённой брони используйте перенос")
- 
+    if new_room_id is not None:
+        if len(rooms) > 1:
+            raise ConflictException(
+                "Для группового бронирования используйте перенос номера"
+            )
 
-    # Проверка вместимости (если меняется номер или число гостей)
-    room = db.execute(text("""
-        SELECT rt.capacity, rt.base_rate, rt.season_coeff
-        FROM rooms r
-        JOIN room_types rt ON rt.id = r.room_type_id
-        WHERE r.id = :room_id
-    """), {"room_id": new_room_id}).mappings().first()
-    if room is None:
-        raise RoomNotFoundException()
-    if new_guests > room["capacity"]:
+        if booking["status"] == "Исполняется":
+            raise ConflictException(
+                "Для смены номера при заселённой брони используйте перенос"
+            )
+
+        room = db.execute(text("""
+            SELECT rt.capacity, rt.base_rate, rt.season_coeff
+            FROM rooms r
+            JOIN room_types rt ON rt.id = r.room_type_id
+            WHERE r.id = :room_id
+        """), {"room_id": new_room_id}).mappings().first()
+
+        if room is None:
+            raise RoomNotFoundException()
+
+        target_rooms = [{
+            "booking_room_id": rooms[0]["booking_room_id"],
+            "room_id": new_room_id,
+            "capacity": room["capacity"],
+            "base_rate": room["base_rate"],
+            "season_coeff": room["season_coeff"],
+        }]
+    else:
+        target_rooms = rooms
+
+    # Проверяем общую вместимость
+    if new_guests > sum(room["capacity"] for room in target_rooms):
         raise CapacityExceededException()
 
-    # Проверка доступности если меняются даты или номер
-    dates_changed = new_check_in != booking["check_in"] or new_check_out != booking["check_out"]
-    room_changed  = new_room_id != booking["room_id"]
-    if dates_changed or room_changed:
+        # Блокируем номера на время изменения бронирования
+    for room_id in sorted(set(room["room_id"] for room in target_rooms)):
+        db.execute(text("""
+            SELECT id
+            FROM rooms
+            WHERE id = :room_id
+            FOR UPDATE
+        """), {"room_id": room_id})
+
+    # Проверяем доступность номеров
+    for room in target_rooms:
         busy = db.execute(text("""
-            SELECT 1 FROM booking_rooms br
+            SELECT 1
+            FROM booking_rooms br
             JOIN bookings b ON b.id = br.booking_id
             JOIN booking_statuses bs ON bs.id = b.status_id
             WHERE br.room_id = :room_id
               AND br.booking_id <> :id
-              AND bs.title <> 'Отменено'
+              AND bs.title NOT IN ('Отменено', 'Завершено')
               AND b.check_in < :check_out
               AND b.check_out > :check_in
             LIMIT 1
-        """), {"room_id": new_room_id, "id": booking_id,
-               "check_in": new_check_in, "check_out": new_check_out}).first()
-        if busy:
-            raise RoomNotAvailableException(new_room_id)
+        """), {
+            "room_id": room["room_id"],
+            "id": booking_id,
+            "check_in": new_check_in,
+            "check_out": new_check_out,
+        }).first()
 
-    total = calc_cost(room["base_rate"], room["season_coeff"], new_check_in, new_check_out)
+        if busy:
+            raise RoomNotAvailableException(room["room_id"])
+
+    # Пересчитываем стоимость каждого номера
+    from decimal import Decimal
+
+    total = Decimal("0.00")
+
+    for room in target_rooms:
+        cost = calc_cost(
+            room["base_rate"],
+            room["season_coeff"],
+            new_check_in,
+            new_check_out,
+        )
+        total += cost
+
+        db.execute(text("""
+            UPDATE booking_rooms
+            SET room_id = :room_id, cost = :cost
+            WHERE id = :booking_room_id
+        """), {
+            "room_id": room["room_id"],
+            "cost": cost,
+            "booking_room_id": room["booking_room_id"],
+        })
 
     db.execute(text("""
         UPDATE bookings
-        SET check_in = :ci, check_out = :co, guests_count = :gc, total_cost = :t
+        SET check_in = :ci, check_out = :co,
+            guests_count = :gc, total_cost = :total
         WHERE id = :id
-    """), {"ci": new_check_in, "co": new_check_out,
-           "gc": new_guests, "t": total, "id": booking_id})
+    """), {
+        "ci": new_check_in,
+        "co": new_check_out,
+        "gc": new_guests,
+        "total": total,
+        "id": booking_id,
+    })
+
+    old_value = (
+        f"rooms={[r['room_id'] for r in rooms]}, "
+        f"in={booking['check_in']}, out={booking['check_out']}, "
+        f"guests={booking['guests_count']}"
+    )
+    new_value = (
+        f"rooms={[r['room_id'] for r in target_rooms]}, "
+        f"in={new_check_in}, out={new_check_out}, guests={new_guests}"
+    )
 
     db.execute(text("""
-        UPDATE booking_rooms SET room_id = :room_id, cost = :t WHERE booking_id = :id
-    """), {"room_id": new_room_id, "t": total, "id": booking_id})
-
-    # Журнал  
-    old_value = f"room={booking['room_id']}, in={booking['check_in']}, out={booking['check_out']}, guests={booking['guests_count']}"
-    new_value = f"room={new_room_id}, in={new_check_in}, out={new_check_out}, guests={new_guests}"
-    db.execute(text("""
-        INSERT INTO event_logs (employee_id, action_type, object_type, object_id, old_value, new_value)
+        INSERT INTO event_logs (
+            employee_id, action_type, object_type,
+            object_id, old_value, new_value
+        )
         VALUES (NULL, 'Изменение', 'booking', :id, :old_value, :new_value)
-    """), {"id": booking_id, "old_value": old_value, "new_value": new_value})
+    """), {
+        "id": booking_id,
+        "old_value": old_value,
+        "new_value": new_value,
+    })
 
     db.commit()
+
 
 
 def change_dates(db: Session, booking_id: int, check_in: datetime, check_out: datetime) -> None:

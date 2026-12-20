@@ -5,8 +5,9 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.api.schemas.guest import GuestCreate
  
+
 class BookingCreate(BaseModel):
-    room_id: int = Field(gt=0)
+    room_ids: list[int] = Field(min_length=1)
     check_in: date
     check_out: date
     guests_count: int = Field(ge=1)
@@ -14,21 +15,41 @@ class BookingCreate(BaseModel):
     guest_id: int | None = Field(default=None, gt=0)
     guest: GuestCreate | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def support_single_room(cls, data):
+        if isinstance(data, dict):
+            data = data.copy()
+ 
+            if "room_ids" not in data and "room_id" in data:
+                data["room_ids"] = [data.pop("room_id")]
+
+        return data
+
     @model_validator(mode="after")
-    def validate_dates(self):
+    def validate_booking(self):
         if self.check_out <= self.check_in:
             raise ValueError("Дата выезда должна быть позже даты заезда")
 
+        if any(room_id <= 0 for room_id in self.room_ids):
+            raise ValueError("ID номеров должны быть положительными")
+
+        if len(self.room_ids) != len(set(self.room_ids)):
+            raise ValueError("Нельзя выбрать один номер несколько раз")
+
         if self.guest_id is None and self.guest is None:
-            raise ValueError("Укажите существующего гостя или данные нового гостя")
+            raise ValueError(
+                "Укажите существующего гостя или данные нового гостя"
+            )
 
         if self.guest_id is not None and self.guest is not None:
-            raise ValueError("Укажите либо guest_id, либо данные нового гостя")
+            raise ValueError(
+                "Укажите либо guest_id, либо данные нового гостя"
+            )
 
         return self
  
 
- 
 class BookingUpdateDates(BaseModel):
     check_in: date
     check_out: date
@@ -74,7 +95,7 @@ class BookingShortResponse(BaseModel):
     number: str
     total_cost: Decimal
 
- 
+
 class BookingResponse(BaseModel):
     id: int
     number: str
@@ -87,8 +108,8 @@ class BookingResponse(BaseModel):
     hotel_id: int
     hotel_name: str
     hotel_address: str
-    room_id: int
-    room_number: str
+    room_ids: list[int]
+    room_numbers: list[str]
     check_in: datetime
     check_out: datetime
     guests_count: int
