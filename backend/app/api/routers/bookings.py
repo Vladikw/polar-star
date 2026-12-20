@@ -1,4 +1,4 @@
-from datetime import datetime
+﻿from datetime import datetime
 from fastapi import APIRouter, Depends, status, Query
 from sqlalchemy.orm import Session
 from app.core.exceptions import InvalidDateRangeException
@@ -6,26 +6,35 @@ from app.core.exceptions import InvalidDateRangeException
 from app.db.session import get_db
 
 from app.api.schemas.booking import (
-    BookingCreate, BookingResponse, BookingShortResponse,
-    BookingUpdateDates, BookingUpdate, BookingListItem, BookingFilter,
+    BookingCreate, BookingResponse, BookingResponsibleUpdate,
+    BookingUpdateDates, BookingUpdate, BookingListItem, BookingFilter, ResponsibleCandidate
 )
 from app.api.schemas.room import AvailableRoomResponse
 
 from app.commands.bookings import (
-    CreateBooking, UpdateBooking,
-    create_booking, cancel_booking, get_booking,
-    confirm_booking, check_in_booking, check_out_booking,
-    change_dates, update_booking, recalculate_booking_cost,
-    expire_unpaid_bookings, pay_booking
+    CreateBooking,
+    UpdateBooking,
+    create_booking,
+    cancel_booking,
+    get_booking,
+    confirm_booking,
+    check_in_booking,
+    check_out_booking,
+    change_dates,
+    update_booking,
+    assign_booking_responsible,
+    recalculate_booking_cost,
+    expire_unpaid_bookings,
+    pay_booking,
 )
 
-from app.commands.guests import CreateGuest
- 
+from app.api.schemas.guest import GuestCreate
 from app.queries.rooms import find_available_rooms
 from app.queries.bookings import list_bookings
+from app.queries.employees import get_booking_responsible_candidates
 
 
-router = APIRouter(prefix="/bookings", tags=["Бронирования"])
+router = APIRouter(prefix="/bookings", tags=["Р‘СЂРѕРЅРёСЂРѕРІР°РЅРёСЏ"])
 
 
 @router.get("/available", response_model=list[AvailableRoomResponse])
@@ -36,10 +45,10 @@ def available_rooms(
     db: Session = Depends(get_db),
 ):
     if check_out <= check_in:
-        raise InvalidDateRangeException()   
+        raise InvalidDateRangeException()
 
     expire_unpaid_bookings(db)
-    
+
     return find_available_rooms(db, check_in, check_out, guests_count, hotel_id, wishes)
 
 
@@ -57,7 +66,7 @@ def create(payload: BookingCreate, db: Session = Depends(get_db)):
         check_out=datetime.combine(payload.check_out, datetime.min.time()),
         guests_count=payload.guests_count,
     )
-    guest_cmd = CreateGuest(**payload.guest.model_dump()) if payload.guest else None
+    guest_cmd = GuestCreate(**payload.guest.model_dump()) if payload.guest else None
     result = create_booking(db, cmd, guest_cmd=guest_cmd)
     return get_booking(db, result["id"])
 
@@ -97,7 +106,7 @@ def update_dates(booking_id: int, payload: BookingUpdateDates, db: Session = Dep
 @router.post("/{booking_id}/cancel", status_code=status.HTTP_204_NO_CONTENT)
 def cancel(booking_id: int, db: Session = Depends(get_db)):
     cancel_booking(db, booking_id)
- 
+
 
 @router.put("/{booking_id}", response_model=BookingResponse)
 def update(
@@ -113,6 +122,32 @@ def update(
     )
     update_booking(db, booking_id, cmd)
     return get_booking(db, booking_id)
+
+@router.get(
+    "/{booking_id}/responsible-candidates",
+    response_model=list[ResponsibleCandidate],
+)
+def responsible_candidates(
+    booking_id: int,
+    db: Session = Depends(get_db),
+):
+    return get_booking_responsible_candidates(db, booking_id)
+
+
+@router.patch(
+    "/{booking_id}/responsible",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def assign_responsible(
+    booking_id: int,
+    payload: BookingResponsibleUpdate,
+    db: Session = Depends(get_db),
+):
+    assign_booking_responsible(
+        db,
+        booking_id,
+        payload.responsible_id,
+    )
 
 
 @router.post("/{booking_id}/recalculate")

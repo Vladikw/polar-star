@@ -52,6 +52,10 @@ class BookingNotFoundException(NotFoundException):
     code = "booking_not_found"
     message = "Бронирование не найдено"
 
+class EmployeeNotFoundException(NotFoundException):
+    code = "employee_not_found"
+    message = "Сотрудник не найден или недоступен для назначения"
+
 
 # ---------- 400 ----------
 class BadRequestException(AppException):
@@ -100,3 +104,6 @@ class ForbiddenException(AppException):
     status_code = 403
     code = "forbidden"
     message = "Недостаточно прав для выполнения операции"
+class InvalidStatusException(BadRequestException):
+    code = "invalid_status"
+    message = "Указанный статус не существует"

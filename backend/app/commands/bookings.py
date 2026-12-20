@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.domain.pricing import calc_cost
 from app.queries.rooms import is_room_free
-from app.commands.guests import CreateGuest
+from app.api.schemas.guest import GuestCreate
 
 from app.core.exceptions import (
     GuestNotFoundException,
@@ -18,7 +18,8 @@ from app.core.exceptions import (
     RoomNotAvailableException,
     BookingNotFoundException,
     BookingAlreadyCancelledException,
-    ConflictException,  
+    ConflictException,
+    EmployeeNotFoundException,
 )
  
 def expire_unpaid_bookings(db: Session) -> None:
@@ -73,7 +74,6 @@ class CreateBooking(BaseModel):
 
         return self      
 
-
 class UpdateBooking(BaseModel):
     check_in: datetime | None = None
     check_out: datetime | None = None
@@ -92,7 +92,7 @@ class UpdateBooking(BaseModel):
 def create_booking(
     db: Session,
     cmd: CreateBooking,
-    guest_cmd: "CreateGuest | None" = None
+    guest_cmd: "GuestCreate | None" = None,
 ) -> dict:
 
     expire_unpaid_bookings(db)
@@ -216,12 +216,15 @@ def create_booking(
     # 8. Добавляем все номера в одно бронирование
     for item in room_costs:
         db.execute(text("""
-            INSERT INTO booking_rooms (booking_id, room_id, cost)
-            VALUES (:booking_id, :room_id, :cost)
+            INSERT INTO booking_rooms
+                (booking_id, room_id, cost, check_in, check_out, is_active)
+            VALUES (:booking_id, :room_id, :cost, :check_in, :check_out, TRUE)
         """), {
             "booking_id": booking_id,
             "room_id": item["room_id"],
             "cost": item["cost"],
+            "check_in": cmd.check_in,
+            "check_out": cmd.check_out,
         })
 
     # 9. Записываем действие в журнал
@@ -248,20 +251,46 @@ def create_booking(
     }
 
 
-
 def get_booking(db: Session, booking_id: int) -> dict:
     row = db.execute(
         text("""
             SELECT
-                b.id, b.number, b.guest_id,
+                b.id,
+                b.number,
+                b.guest_id,
+                g.last_name AS guest_last_name,
+                g.first_name AS guest_first_name,
+                g.middle_name AS guest_middle_name,
+                g.phone AS guest_phone,
+                g.email AS guest_email,
+
+                (ARRAY_AGG(h.id ORDER BY br.room_id))[1] AS hotel_id,
+                (ARRAY_AGG(h.name ORDER BY br.room_id))[1] AS hotel_name,
+                (ARRAY_AGG(h.address ORDER BY br.room_id))[1] AS hotel_address,
+
                 ARRAY_AGG(br.room_id ORDER BY br.room_id) AS room_ids,
-                b.check_in, b.check_out, b.guests_count,
-                b.total_cost, bs.title AS status, b.created_at
+                ARRAY_AGG(r.number ORDER BY br.room_id) AS room_numbers,
+
+                b.check_in,
+                b.check_out,
+                b.guests_count,
+                b.total_cost,
+                b.created_at,
+
+                bs.title AS status,
+                src.title AS booking_source,
+                resp.last_name || ' ' || resp.first_name AS responsible_name,
+                b.responsible_id
             FROM bookings b
+            JOIN guests g ON g.id = b.guest_id
             JOIN booking_statuses bs ON bs.id = b.status_id
+            JOIN booking_sources src ON src.id = b.source_id
             JOIN booking_rooms br ON br.booking_id = b.id
+            JOIN rooms r ON r.id = br.room_id
+            JOIN hotels h ON h.id = r.hotel_id
+            LEFT JOIN employees resp ON resp.id = b.responsible_id
             WHERE b.id = :id
-            GROUP BY b.id, bs.title
+            GROUP BY b.id, g.id, bs.id, src.id, resp.id
         """),
         {"id": booking_id},
     ).mappings().first()
@@ -881,4 +910,89 @@ def update_booking(db: Session, booking_id: int, cmd: "UpdateBooking") -> None:
 
 def change_dates(db: Session, booking_id: int, check_in: datetime, check_out: datetime) -> None:
     update_booking(db, booking_id, UpdateBooking(check_in=check_in, check_out=check_out))
+
+
+def assign_booking_responsible(
+    db: Session,
+    booking_id: int,
+    responsible_id: int | None,
+) -> None:
+
+    booking = db.execute(
+        text("""
+            SELECT
+                b.responsible_id,
+                h.id AS hotel_id
+            FROM bookings b
+            JOIN booking_rooms br ON br.booking_id = b.id
+            JOIN rooms r ON r.id = br.room_id
+            JOIN hotels h ON h.id = r.hotel_id
+            WHERE b.id = :booking_id
+            LIMIT 1
+            FOR UPDATE OF b
+        """),
+        {"booking_id": booking_id},
+    ).mappings().first()
+
+    if booking is None:
+        raise BookingNotFoundException()
+
+    if responsible_id is not None:
+        employee = db.execute(
+            text("""
+                SELECT id
+                FROM employees
+                WHERE id = :responsible_id
+                  AND is_blocked = false
+                  AND (
+                      hotel_id = :hotel_id
+                      OR hotel_id IS NULL
+                  )
+            """),
+            {
+                "responsible_id": responsible_id,
+                "hotel_id": booking["hotel_id"],
+            },
+        ).mappings().first()
+
+        if employee is None:
+            raise EmployeeNotFoundException()
+
+    old_responsible_id = booking["responsible_id"]
+
+    db.execute(
+        text("""
+            UPDATE bookings
+            SET responsible_id = :responsible_id
+            WHERE id = :booking_id
+        """),
+        {
+            "responsible_id": responsible_id,
+            "booking_id": booking_id,
+        },
+    )
+
+    db.execute(
+        text("""
+            INSERT INTO event_logs
+                (employee_id, action_type, object_type, object_id,
+                 old_value, new_value)
+            VALUES
+                (NULL, 'Назначение ответственного', 'booking', :booking_id,
+                 :old_value, :new_value)
+        """),
+        {
+            "booking_id": booking_id,
+            "old_value": (
+                str(old_responsible_id)
+                if old_responsible_id is not None else None
+            ),
+            "new_value": (
+                str(responsible_id)
+                if responsible_id is not None else None
+            ),
+        },
+    )
+
+    db.commit()
 

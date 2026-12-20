@@ -1,18 +1,10 @@
-from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-
-class CreateGuest(BaseModel):
-    last_name: str = Field(min_length=1, max_length=100)
-    first_name: str = Field(min_length=1, max_length=100)
-    middle_name: str | None = None
-    phone: str = Field(min_length=1, max_length=30)
-    email: str | None = None
-    consent_pd: bool = False
+from app.api.schemas.guest import GuestCreate, GuestUpdate
 
 
-def create_guest(db: Session, cmd: CreateGuest, *, commit: bool = True) -> dict:
+def create_guest(db: Session, cmd: GuestCreate, *, commit: bool = True) -> dict:
     row = db.execute(
         text("""
             INSERT INTO guests
@@ -27,4 +19,40 @@ def create_guest(db: Session, cmd: CreateGuest, *, commit: bool = True) -> dict:
     ).mappings().one()
     if commit:
         db.commit()
+    return dict(row)
+
+def update_guest(
+    db: Session,
+    guest_id: int,
+    cmd: GuestUpdate,
+    *,
+    commit: bool = True
+) -> dict | None:
+    data = cmd.model_dump(exclude_unset=True)
+
+    # Названия полей берутся только из схемы GuestUpdate
+    set_clause = ", ".join(
+        f"{field} = :{field}" for field in data
+    )
+
+    data["guest_id"] = guest_id
+
+    row = db.execute(
+        text(f"""
+            UPDATE guests
+            SET {set_clause}
+            WHERE id = :guest_id
+            RETURNING
+                id, last_name, first_name, middle_name,
+                phone, email, consent_pd
+        """),
+        data,
+    ).mappings().first()
+
+    if row is None:
+        return None
+
+    if commit:
+        db.commit()
+
     return dict(row)
