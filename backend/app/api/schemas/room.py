@@ -26,3 +26,25 @@ class AvailableRoomResponse(BaseModel):
     room_type: str
     capacity: int
     total_cost: Decimal
+
+
+class RoomStatusChange(BaseModel):
+    status_id: int = Field(gt=0)
+    employee_id: int | None = Field(default=None, gt=0)
+
+class RoomStatusResponse(BaseModel):
+    id: int
+    title: str
+
+class RoomResponse(BaseModel):
+    id: int
+    hotel_id: int
+    hotel_name: str
+    room_type_id: int
+    room_type: str
+    status_id: int
+    status: str
+    number: str
+    floor: int
+    equipment: str | None
+    plan_position: str | None
