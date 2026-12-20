@@ -23,3 +23,6 @@ Thumbs.db
 # DB backups
 backups/
 backup_*.sql
+
+polar_schema.sql
+polar_seed.sql

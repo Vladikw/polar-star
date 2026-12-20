@@ -100,3 +100,6 @@ class ForbiddenException(AppException):
     status_code = 403
     code = "forbidden"
     message = "Недостаточно прав для выполнения операции"
+class InvalidStatusException(BadRequestException):
+    code = "invalid_status"
+    message = "Указанный статус не существует"
