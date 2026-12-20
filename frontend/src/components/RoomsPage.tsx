@@ -46,20 +46,7 @@ export default function RoomsPage() {
       .finally(() => setLoading(false));
   }, [datesOk, checkIn, checkOut, guests, hotelId]);
 
-  function goToBooking() {
-    if (!selectedRoom) return;
-
-    const bookingParams = new URLSearchParams({
-      roomId: String(selectedRoom.room_id),
-      checkIn,
-      checkOut,
-      guests,
-    });
-
-    window.location.href = `/booking?${bookingParams.toString()}`;
-  }
-
-  const message = datesOk ? error : 'Проверьте даты поиска.';
+   const message = datesOk ? error : 'Проверьте даты поиска.';
 
   return (
     <div className="wrapper pb-16">

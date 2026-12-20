@@ -1,3 +1,4 @@
+import random
 import uuid
 from datetime import datetime 
  
@@ -21,6 +22,39 @@ from app.core.exceptions import (
     EmployeeNotFoundException,
 )
  
+def expire_unpaid_bookings(db: Session) -> None:
+    expired_ids = db.execute(text("""
+        UPDATE bookings
+        SET status_id = (
+            SELECT id
+            FROM booking_statuses
+            WHERE title = 'Отменено'
+        )
+        WHERE status_id = (
+            SELECT id
+            FROM booking_statuses
+            WHERE title = 'Создано'
+        )
+          AND created_at <= NOW() - INTERVAL '15 minutes'
+        RETURNING id
+    """)).scalars().all()
+
+    for booking_id in expired_ids:
+        db.execute(text("""
+            INSERT INTO event_logs (
+                employee_id, action_type, object_type, object_id,
+                old_value, new_value
+            )
+            VALUES (
+                NULL, 'Отмена', 'booking', :id,
+                'Создано', 'Отменено'
+            )
+        """), {"id": booking_id})
+
+    if expired_ids:
+        db.commit()
+
+
 
 class CreateBooking(BaseModel):
     guest_id: int | None = None
@@ -60,6 +94,8 @@ def create_booking(
     cmd: CreateBooking,
     guest_cmd: "GuestCreate | None" = None,
 ) -> dict:
+
+    expire_unpaid_bookings(db)
 
     # 1. Проверяем или создаём гостя
     if guest_cmd is not None:
@@ -214,6 +250,7 @@ def create_booking(
         "total_cost": total_cost,
     }
 
+
 def get_booking(db: Session, booking_id: int) -> dict:
     row = db.execute(
         text("""
@@ -221,18 +258,18 @@ def get_booking(db: Session, booking_id: int) -> dict:
                 b.id,
                 b.number,
                 b.guest_id,
-                g.last_name   AS guest_last_name,
-                g.first_name  AS guest_first_name,
+                g.last_name AS guest_last_name,
+                g.first_name AS guest_first_name,
                 g.middle_name AS guest_middle_name,
-                g.phone       AS guest_phone,
-                g.email       AS guest_email,
+                g.phone AS guest_phone,
+                g.email AS guest_email,
 
-                (ARRAY_AGG(h.id      ORDER BY br.room_id))[1] AS hotel_id,
-                (ARRAY_AGG(h.name    ORDER BY br.room_id))[1] AS hotel_name,
+                (ARRAY_AGG(h.id ORDER BY br.room_id))[1] AS hotel_id,
+                (ARRAY_AGG(h.name ORDER BY br.room_id))[1] AS hotel_name,
                 (ARRAY_AGG(h.address ORDER BY br.room_id))[1] AS hotel_address,
 
                 ARRAY_AGG(br.room_id ORDER BY br.room_id) AS room_ids,
-                ARRAY_AGG(r.number   ORDER BY br.room_id) AS room_numbers,
+                ARRAY_AGG(r.number ORDER BY br.room_id) AS room_numbers,
 
                 b.check_in,
                 b.check_out,
@@ -240,7 +277,7 @@ def get_booking(db: Session, booking_id: int) -> dict:
                 b.total_cost,
                 b.created_at,
 
-                bs.title  AS status,
+                bs.title AS status,
                 src.title AS booking_source,
                 resp.last_name || ' ' || resp.first_name AS responsible_name,
                 b.responsible_id
@@ -324,6 +361,87 @@ def confirm_booking(db: Session, booking_id: int) -> None:
     """), {"id": booking_id})
 
     db.commit()
+
+
+def pay_booking(db: Session, booking_id: int) -> dict:
+    # 1. Получаем бронирование и блокируем его на время операции
+    row = db.execute(text("""
+        SELECT
+            bs.title AS status,
+            b.created_at,
+            b.created_at <= NOW() - INTERVAL '15 minutes' AS expired
+        FROM bookings b
+        JOIN booking_statuses bs ON bs.id = b.status_id
+        WHERE b.id = :id
+        FOR UPDATE OF b
+    """), {"id": booking_id}).mappings().first()
+
+    if row is None:
+        raise BookingNotFoundException()
+
+    if row["status"] != "Создано":
+        if row["status"] == "Отменено" and row["expired"]:
+            db.commit()
+            return {"success": False, "expired": True}
+
+        raise ConflictException(
+            f"Нельзя оплатить бронь в статусе «{row['status']}»"
+        )
+    
+    # 2. Проверяем, не истекли ли 15 минут
+    if row["expired"]:
+        db.execute(text("""
+            UPDATE bookings
+            SET status_id = (
+                SELECT id FROM booking_statuses
+                WHERE title = 'Отменено'
+            )
+            WHERE id = :id
+        """), {"id": booking_id})
+
+        db.execute(text("""
+            INSERT INTO event_logs (
+                employee_id, action_type, object_type, object_id
+            )
+            VALUES (NULL, 'Отмена', 'booking', :id)
+        """), {"id": booking_id})
+
+        db.commit()
+
+        return {"success": False, "expired": True}
+
+    # 3. Случайно определяем результат оплаты
+    if random.random() < 0.7:
+        # Оплата успешна
+        db.execute(text("""
+            UPDATE bookings
+            SET status_id = (
+                SELECT id FROM booking_statuses
+                WHERE title = 'Подтверждено'
+            )
+            WHERE id = :id
+        """), {"id": booking_id})
+
+        db.execute(text("""
+            INSERT INTO event_logs (
+                employee_id, action_type, object_type, object_id,
+                old_value, new_value
+            )
+            VALUES (
+                NULL, 'Подтверждение', 'booking', :id,
+                'Создано', 'Подтверждено'
+            )
+        """), {"id": booking_id})
+
+        db.commit()
+
+        return {"success": True, "expired": False}
+
+    # Оплата не прошла - бронь остается созданной
+    db.commit()
+
+    return {"success": False, "expired": False}
+
 
 def check_in_booking(db: Session, booking_id: int) -> None:
     # 1. Проверяем бронирование

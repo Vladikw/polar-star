@@ -6,9 +6,6 @@ from sqlalchemy.orm import Session
 from app.core.exceptions import RoomNotFoundException
 from app.domain.pricing import calc_cost
 
-BOOKING_STATUS_CANCELLED = 5
-
-
 def _busy(room_expr: str) -> str:
     """Проверка занятости номера на период :check_in..:check_out."""
     return f"""
@@ -16,9 +13,14 @@ def _busy(room_expr: str) -> str:
             SELECT 1
             FROM booking_rooms br
             JOIN bookings b ON b.id = br.booking_id
+            JOIN booking_statuses bs ON bs.id = b.status_id
             WHERE br.room_id = {room_expr}
               AND br.is_active = TRUE
-              AND b.status_id <> :cancelled_status_id
+              AND bs.title NOT IN ('Отменено', 'Завершено')
+              AND NOT (
+                  bs.title = 'Создано'
+                  AND b.created_at <= NOW() - INTERVAL '15 minutes'
+              )
               AND br.check_in < :check_out
               AND br.check_out > :check_in
         )
@@ -68,7 +70,6 @@ def find_available_rooms(
             "pattern": pattern,
             "check_in": check_in,
             "check_out": check_out,
-            "cancelled_status_id": BOOKING_STATUS_CANCELLED,
         },
     ).mappings().all()
 
@@ -86,7 +87,6 @@ def find_available_rooms(
 
     return rooms
 
-
 def is_room_free(
     db: Session,
     room_id: int,
@@ -94,18 +94,15 @@ def is_room_free(
     check_out: datetime,
 ) -> bool:
     busy = db.execute(
-        text("""
+        text(f"""
             SELECT 1
-            FROM booking_rooms br
-            JOIN bookings b ON b.id = br.booking_id
-            JOIN booking_statuses bs ON bs.id = b.status_id
-            WHERE br.room_id = :room_id
-              AND bs.title NOT IN ('Отменено', 'Завершено')
-              AND b.check_in < :check_out
-              AND b.check_out > :check_in
-            LIMIT 1
+            WHERE {_busy(":room_id")}
         """),
-        {"room_id": room_id, "check_in": check_in, "check_out": check_out},
+        {
+            "room_id": room_id,
+            "check_in": check_in,
+            "check_out": check_out,
+        },
     ).first()
 
     return busy is None
@@ -137,8 +134,7 @@ def get_floor_plan(
             "hotel_id": hotel_id,
             "floor": floor,
             "check_in": check_in,
-            "check_out": check_out,
-            "cancelled_status_id": BOOKING_STATUS_CANCELLED,
+            "check_out": check_out
         },
     ).mappings().all()
 

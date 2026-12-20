@@ -120,7 +120,6 @@ class BookingResponse(BaseModel):
     responsible_name: str | None = None
     responsible_id: int | None
 
- 
 class BookingListItem(BaseModel):
     id: int
     number: str

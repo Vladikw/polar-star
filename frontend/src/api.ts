@@ -74,6 +74,7 @@ export type Booking = {
   guests_count: number;
   total_cost: string;
   status: string;
+  created_at: string;
 };
 
 export async function createBooking(
@@ -94,6 +95,32 @@ export async function createBooking(
       error?.error?.message ??
       (typeof error?.detail === 'string' ? error.detail : null) ??
       'Не удалось создать бронирование. Попробуйте ещё раз.';
+
+    throw new Error(message);
+  }
+
+  return res.json();
+}
+
+export type PaymentResult = {
+  success: boolean;
+  expired: boolean;
+};
+
+export async function payBooking(
+  bookingId: number,
+): Promise<PaymentResult> {
+  const res = await fetch(`${API_URL}/bookings/${bookingId}/pay`, {
+    method: 'POST',
+  });
+
+  if (!res.ok) {
+    const error = await res.json().catch(() => null);
+
+    const message =
+      error?.error?.message ??
+      (typeof error?.detail === 'string' ? error.detail : null) ??
+      'Не удалось выполнить оплату. Попробуйте ещё раз.';
 
     throw new Error(message);
   }
