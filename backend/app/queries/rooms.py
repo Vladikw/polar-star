@@ -15,14 +15,13 @@ def _busy(room_expr: str) -> str:
             JOIN bookings b ON b.id = br.booking_id
             JOIN booking_statuses bs ON bs.id = b.status_id
             WHERE br.room_id = {room_expr}
-              AND br.is_active = TRUE
-              AND bs.title NOT IN ('Отменено', 'Завершено')
+                            AND bs.title NOT IN ('Отменено', 'Завершено')
               AND NOT (
                   bs.title = 'Создано'
                   AND b.created_at <= NOW() - INTERVAL '15 minutes'
               )
-              AND br.check_in < :check_out
-              AND br.check_out > :check_in
+              AND b.check_in < :check_out
+              AND b.check_out > :check_in
         )
     """
 
