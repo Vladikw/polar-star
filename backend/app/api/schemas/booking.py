@@ -107,6 +107,7 @@ class BookingResponse(BaseModel):
     guests_count: int
     total_cost: Decimal
     status: str
+    created_at: datetime
 
  
 class BookingListItem(BaseModel):

@@ -1,6 +1,11 @@
 
-import { useState, type FormEvent } from 'react';
-import { createBooking, type Booking, type Room } from '../api';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  createBooking,
+  payBooking,
+  type Booking,
+  type Room,
+} from '../api';
 
 type Props = {
   room: Room;
@@ -31,6 +36,43 @@ export default function BookingModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [booking, setBooking] = useState<Booking | null>(null);
+
+  const [paymentLoading, setPaymentLoading] = useState(false);
+  const [paymentError, setPaymentError] = useState('');
+  const [paid, setPaid] = useState(false);
+  const [expired, setExpired] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(900);
+
+  const expiryHandled = useRef(false);
+
+  useEffect(() => {
+    if (!booking || paid || expired) return;
+
+    const expiresAt = Date.now() + 15 * 60 * 1000;
+
+    function updateTimer() {
+      const remaining = Math.max(
+        0,
+        Math.ceil((expiresAt - Date.now()) / 1000),
+      );
+
+      setSecondsLeft(remaining);
+
+      if (remaining === 0 && !expiryHandled.current) {
+        expiryHandled.current = true;
+        setExpired(true);
+
+        // Сообщаем серверу, что время бронирования истекло.
+        payBooking(booking!.id).catch(() => {});
+      }
+    }
+
+    updateTimer();
+
+    const interval = setInterval(updateTimer, 1000);
+
+    return () => clearInterval(interval);
+  }, [booking, paid, expired]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -65,11 +107,54 @@ export default function BookingModal({
     }
   }
 
+  async function handlePay() {
+    if (!booking || paymentLoading || expired) return;
+
+    setPaymentError('');
+    setPaymentLoading(true);
+
+    try {
+      // Небольшая задержка для отображения загрузки.
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+
+      const result = await payBooking(booking.id);
+
+      if (result.expired) {
+        setExpired(true);
+        return;
+      }
+
+      if (result.success) {
+        setPaid(true);
+        setBooking({
+          ...booking,
+          status: 'Подтверждено',
+        });
+      } else {
+        setPaymentError('Не удалось выполнить оплату. Попробуйте ещё раз.');
+      }
+    } catch (err) {
+      setPaymentError(
+        err instanceof Error
+          ? err.message
+          : 'Ошибка оплаты. Попробуйте ещё раз.',
+      );
+    } finally {
+      setPaymentLoading(false);
+    }
+  }
+
   const inputClass =
     'w-full h-12 bg-mist border border-line/50 rounded-lg px-4 text-navy focus:outline-none focus:bg-white focus:border-fjord';
 
   const labelClass =
     'block text-sm font-medium text-navy mb-1.5';
+
+  const timer = `${Math.floor(secondsLeft / 60)
+    .toString()
+    .padStart(2, '0')}:${(secondsLeft % 60)
+    .toString()
+    .padStart(2, '0')}`;
 
   return (
     <div
@@ -85,7 +170,13 @@ export default function BookingModal({
       >
         <div className="flex items-center justify-between p-5 border-b border-line/40">
           <h2 className="text-xl font-semibold text-navy">
-            {booking ? 'Бронирование подтверждено' : 'Бронирование номера'}
+            {paid
+              ? 'Бронирование подтверждено'
+              : expired
+                ? 'Время бронирования истекло'
+                : booking
+                  ? 'Оплата бронирования'
+                  : 'Бронирование номера'}
           </h2>
 
           <button
@@ -99,7 +190,7 @@ export default function BookingModal({
         </div>
 
         <div className="p-5 md:p-7">
-          {booking ? (
+          {booking && paid ? (
             <div className="text-center py-6">
               <div className="w-16 h-16 rounded-full bg-glow/20 text-fjord flex items-center justify-center mx-auto mb-5">
                 <span className="material-symbols-outlined text-4xl">
@@ -112,7 +203,7 @@ export default function BookingModal({
               </h3>
 
               <p className="text-muted mb-6">
-                Ваше бронирование успешно создано.
+                Оплата прошла успешно. Ваше бронирование подтверждено.
               </p>
 
               <div className="bg-mist rounded-xl p-5 text-left space-y-3">
@@ -153,7 +244,7 @@ export default function BookingModal({
 
                 <div className="flex justify-between gap-4">
                   <span className="text-muted">Статус</span>
-                  <span className="font-medium text-navy">
+                  <span className="font-medium text-fjord">
                     {booking.status}
                   </span>
                 </div>
@@ -165,6 +256,94 @@ export default function BookingModal({
                 className="w-full mt-6 h-12 bg-navy hover:bg-fjord text-white rounded-lg font-semibold transition-colors"
               >
                 Закрыть
+              </button>
+            </div>
+          ) : expired ? (
+            <div className="text-center py-8">
+              <div className="w-16 h-16 rounded-full bg-red-50 text-red-500 flex items-center justify-center mx-auto mb-5">
+                <span className="material-symbols-outlined text-4xl">
+                  schedule
+                </span>
+              </div>
+
+              <h3 className="text-2xl font-semibold text-navy mb-2">
+                Время вышло
+              </h3>
+
+              <p className="text-muted mb-6">
+                Вы не успели оплатить бронирование за 15 минут.
+                Бронирование отменено, номер снова доступен для других гостей.
+              </p>
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full h-12 bg-navy hover:bg-fjord text-white rounded-lg font-semibold transition-colors"
+              >
+                Закрыть
+              </button>
+            </div>
+          ) : booking ? (
+            <div className="py-4">
+              <div className="bg-mist rounded-xl p-5 mb-6 space-y-3">
+                <div className="flex justify-between gap-4">
+                  <span className="text-muted">Номер бронирования</span>
+                  <span className="font-semibold text-navy">
+                    {booking.number}
+                  </span>
+                </div>
+
+                <div className="flex justify-between gap-4">
+                  <span className="text-muted">Номер комнаты</span>
+                  <span className="font-medium text-navy">
+                    {room.number}
+                  </span>
+                </div>
+
+                <div className="flex justify-between gap-4">
+                  <span className="text-muted">Стоимость</span>
+                  <span className="text-xl font-semibold text-fjord">
+                    {Number(booking.total_cost).toLocaleString('ru-RU')} ₽
+                  </span>
+                </div>
+              </div>
+
+              <div className="text-center mb-6">
+                <p className="text-sm text-muted mb-2">
+                  Завершите оплату в течение
+                </p>
+
+                <p className="text-4xl font-semibold text-navy tabular-nums">
+                  {timer}
+                </p>
+
+                <p className="text-xs text-muted mt-2">
+                  После окончания времени бронирование будет отменено.
+                </p>
+              </div>
+
+              {paymentError && (
+                <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-700 mb-4">
+                  {paymentError}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handlePay}
+                disabled={paymentLoading || expired || secondsLeft === 0}
+                className="w-full h-12 bg-navy hover:bg-fjord disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg font-semibold transition-colors flex items-center justify-center gap-2"
+              >
+                {paymentLoading ? (
+                  <>
+                    <span className="material-symbols-outlined animate-spin">
+                      progress_activity
+                    </span>
+                    Оплачиваем...
+                  </>
+                ) : (
+                  'Оплатить'
+                )}
               </button>
             </div>
           ) : (
@@ -298,10 +477,6 @@ export default function BookingModal({
                 >
                   {loading ? 'Отправляем...' : 'Подтвердить бронирование'}
                 </button>
-
-                <p className="text-xs text-muted text-center">
-                  Оплата на сайте пока не предусмотрена.
-                </p>
               </form>
             </>
           )}

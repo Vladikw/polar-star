@@ -41,6 +41,11 @@ def find_available_rooms(
                   JOIN booking_statuses bs ON bs.id = b.status_id
                   WHERE br.room_id = r.id
                     AND bs.title NOT IN ('Отменено', 'Завершено')
+                    -- неоплаченная бронь с истёкшим сроком номер не держит
+                    AND NOT (
+                        bs.title = 'Создано'
+                        AND b.created_at <= NOW() - INTERVAL '15 minutes'
+                    )
                     AND b.check_in < :check_out
                     AND b.check_out > :check_in
               )
@@ -76,6 +81,10 @@ def is_room_free(
             JOIN booking_statuses bs ON bs.id = b.status_id
             WHERE br.room_id = :room_id
               AND bs.title NOT IN ('Отменено', 'Завершено')
+              AND NOT (
+                        bs.title = 'Создано'
+                        AND b.created_at <= NOW() - INTERVAL '15 minutes'
+                    )
               AND b.check_in < :check_out
               AND b.check_out > :check_in
             LIMIT 1

@@ -16,7 +16,9 @@ from app.commands.bookings import (
     create_booking, cancel_booking, get_booking,
     confirm_booking, check_in_booking, check_out_booking,
     change_dates, update_booking, recalculate_booking_cost,
+    expire_unpaid_bookings, pay_booking
 )
+
 from app.commands.guests import CreateGuest
  
 from app.queries.rooms import find_available_rooms
@@ -34,7 +36,10 @@ def available_rooms(
     db: Session = Depends(get_db),
 ):
     if check_out <= check_in:
-        raise InvalidDateRangeException()
+        raise InvalidDateRangeException()   
+
+    expire_unpaid_bookings(db)
+    
     return find_available_rooms(db, check_in, check_out, guests_count, hotel_id, wishes)
 
 
@@ -66,6 +71,9 @@ def show(booking_id: int, db: Session = Depends(get_db)):
 def confirm(booking_id: int, db: Session = Depends(get_db)):
     confirm_booking(db, booking_id)
 
+@router.post("/{booking_id}/pay")
+def pay(booking_id: int, db: Session = Depends(get_db)):
+    return pay_booking(db, booking_id)
 
 @router.post("/{booking_id}/check-in", status_code=status.HTTP_204_NO_CONTENT)
 def check_in(booking_id: int, db: Session = Depends(get_db)):
