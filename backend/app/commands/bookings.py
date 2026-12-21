@@ -1,6 +1,6 @@
 import uuid
-from datetime import datetime 
- 
+from datetime import datetime
+
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.domain.pricing import calc_cost
 from app.queries.rooms import is_room_free
 from app.api.schemas.guest import GuestCreate
+from app.core.reference_data import references
 
 from app.core.exceptions import (
     GuestNotFoundException,
@@ -20,7 +21,7 @@ from app.core.exceptions import (
     ConflictException,
     EmployeeNotFoundException,
 )
- 
+
 
 class CreateBooking(BaseModel):
     guest_id: int | None = None
@@ -38,7 +39,8 @@ class CreateBooking(BaseModel):
         if len(self.room_ids) != len(set(self.room_ids)):
             raise ValueError("Нельзя выбрать один номер несколько раз")
 
-        return self      
+        return self
+
 
 class UpdateBooking(BaseModel):
     check_in: datetime | None = None
@@ -162,14 +164,14 @@ def create_booking(
             (guest_id, created_by_id, status_id, source_id,
              number, check_in, check_out, guests_count, total_cost)
         VALUES
-            (:guest_id, :created_by_id,
-             (SELECT id FROM booking_statuses WHERE title = 'Создано'),
-             (SELECT id FROM booking_sources WHERE title = 'Администратор'),
+            (:guest_id, :created_by_id, :status_id, :source_id,
              :number, :check_in, :check_out, :guests_count, :total_cost)
         RETURNING id
     """), {
         "guest_id": guest_id,
         "created_by_id": cmd.created_by_id,
+        "status_id": references.booking_statuses["created"],
+        "source_id": references.booking_sources["admin"],
         "number": number,
         "check_in": cmd.check_in,
         "check_out": cmd.check_out,
@@ -214,6 +216,7 @@ def create_booking(
         "total_cost": total_cost,
     }
 
+
 def get_booking(db: Session, booking_id: int) -> dict:
     row = db.execute(
         text("""
@@ -221,18 +224,18 @@ def get_booking(db: Session, booking_id: int) -> dict:
                 b.id,
                 b.number,
                 b.guest_id,
-                g.last_name   AS guest_last_name,
-                g.first_name  AS guest_first_name,
+                g.last_name AS guest_last_name,
+                g.first_name AS guest_first_name,
                 g.middle_name AS guest_middle_name,
-                g.phone       AS guest_phone,
-                g.email       AS guest_email,
+                g.phone AS guest_phone,
+                g.email AS guest_email,
 
-                (ARRAY_AGG(h.id      ORDER BY br.room_id))[1] AS hotel_id,
-                (ARRAY_AGG(h.name    ORDER BY br.room_id))[1] AS hotel_name,
+                (ARRAY_AGG(h.id ORDER BY br.room_id))[1] AS hotel_id,
+                (ARRAY_AGG(h.name ORDER BY br.room_id))[1] AS hotel_name,
                 (ARRAY_AGG(h.address ORDER BY br.room_id))[1] AS hotel_address,
 
                 ARRAY_AGG(br.room_id ORDER BY br.room_id) AS room_ids,
-                ARRAY_AGG(r.number   ORDER BY br.room_id) AS room_numbers,
+                ARRAY_AGG(r.number ORDER BY br.room_id) AS room_numbers,
 
                 b.check_in,
                 b.check_out,
@@ -240,7 +243,7 @@ def get_booking(db: Session, booking_id: int) -> dict:
                 b.total_cost,
                 b.created_at,
 
-                bs.title  AS status,
+                bs.title AS status,
                 src.title AS booking_source,
                 resp.last_name || ' ' || resp.first_name AS responsible_name,
                 b.responsible_id
@@ -266,7 +269,7 @@ def get_booking(db: Session, booking_id: int) -> dict:
 
 def cancel_booking(db: Session, booking_id: int) -> None:
     row = db.execute(text("""
-        SELECT bs.title AS status
+        SELECT b.status_id, bs.title AS status
         FROM bookings b
         JOIN booking_statuses bs ON bs.id = b.status_id
         WHERE b.id = :id
@@ -275,19 +278,25 @@ def cancel_booking(db: Session, booking_id: int) -> None:
     if row is None:
         raise BookingNotFoundException()
 
-    if row["status"] == "Отменено":
+    if row["status_id"] == references.booking_statuses["cancelled"]:
         raise BookingAlreadyCancelledException()
 
-    if row["status"] in ("Исполняется", "Завершено"):
+    if row["status_id"] in (
+        references.booking_statuses["in_progress"],
+        references.booking_statuses["completed"],
+    ):
         raise ConflictException(
             f"Нельзя отменить бронь в статусе «{row['status']}»"
         )
 
     db.execute(text("""
         UPDATE bookings
-        SET status_id = (SELECT id FROM booking_statuses WHERE title = 'Отменено')
+        SET status_id = :status_id
         WHERE id = :id
-    """), {"id": booking_id})
+    """), {
+        "id": booking_id,
+        "status_id": references.booking_statuses["cancelled"],
+    })
 
     db.execute(text("""
         INSERT INTO event_logs (employee_id, action_type, object_type, object_id)
@@ -299,18 +308,28 @@ def cancel_booking(db: Session, booking_id: int) -> None:
 
 def confirm_booking(db: Session, booking_id: int) -> None:
     row = db.execute(text("""
-        SELECT bs.title AS status FROM bookings b
+        SELECT b.status_id, bs.title AS status
+        FROM bookings b
         JOIN booking_statuses bs ON bs.id = b.status_id
         WHERE b.id = :id
     """), {"id": booking_id}).mappings().first()
+
     if row is None:
         raise BookingNotFoundException()
-    if row["status"] != "Создано":
-        raise ConflictException(f"Нельзя подтвердить бронь в статусе «{row['status']}»")
+
+    if row["status_id"] != references.booking_statuses["created"]:
+        raise ConflictException(
+            f"Нельзя подтвердить бронь в статусе «{row['status']}»"
+        )
+
     db.execute(text("""
-        UPDATE bookings SET status_id = (SELECT id FROM booking_statuses WHERE title='Подтверждено')
-        WHERE id=:id
-    """), {"id": booking_id})
+        UPDATE bookings
+        SET status_id = :status_id
+        WHERE id = :id
+    """), {
+        "id": booking_id,
+        "status_id": references.booking_statuses["confirmed"],
+    })
 
     db.execute(text("""
         INSERT INTO event_logs (
@@ -325,10 +344,11 @@ def confirm_booking(db: Session, booking_id: int) -> None:
 
     db.commit()
 
+
 def check_in_booking(db: Session, booking_id: int) -> None:
     # 1. Проверяем бронирование
     row = db.execute(text("""
-        SELECT bs.title AS status
+        SELECT b.status_id, bs.title AS status
         FROM bookings b
         JOIN booking_statuses bs ON bs.id = b.status_id
         WHERE b.id = :id
@@ -338,7 +358,7 @@ def check_in_booking(db: Session, booking_id: int) -> None:
     if row is None:
         raise BookingNotFoundException()
 
-    if row["status"] != "Подтверждено":
+    if row["status_id"] != references.booking_statuses["confirmed"]:
         raise ConflictException(
             f"Нельзя заселить бронь в статусе «{row['status']}»"
         )
@@ -363,12 +383,12 @@ def check_in_booking(db: Session, booking_id: int) -> None:
     # 3. Меняем статус бронирования
     db.execute(text("""
         UPDATE bookings
-        SET status_id = (
-            SELECT id FROM booking_statuses
-            WHERE title = 'Исполняется'
-        )
+        SET status_id = :status_id
         WHERE id = :id
-    """), {"id": booking_id})
+    """), {
+        "id": booking_id,
+        "status_id": references.booking_statuses["in_progress"],
+    })
 
     # 4. Записываем время заселения
     db.execute(text("""
@@ -405,6 +425,7 @@ def check_in_booking(db: Session, booking_id: int) -> None:
 def check_out_booking(db: Session, booking_id: int) -> dict:
     row = db.execute(text("""
         SELECT
+            b.status_id,
             bs.title AS status,
             b.check_out AS planned_check_out,
             b.total_cost
@@ -417,7 +438,7 @@ def check_out_booking(db: Session, booking_id: int) -> dict:
     if row is None:
         raise BookingNotFoundException()
 
-    if row["status"] != "Исполняется":
+    if row["status_id"] != references.booking_statuses["in_progress"]:
         raise ConflictException(
             f"Нельзя выселить бронь в статусе «{row['status']}»"
         )
@@ -432,12 +453,12 @@ def check_out_booking(db: Session, booking_id: int) -> dict:
     # Завершаем бронирование
     db.execute(text("""
         UPDATE bookings
-        SET status_id = (
-            SELECT id FROM booking_statuses
-            WHERE title = 'Завершено'
-        )
+        SET status_id = :status_id
         WHERE id = :id
-    """), {"id": booking_id})
+    """), {
+        "id": booking_id,
+        "status_id": references.booking_statuses["completed"],
+    })
 
     # Номера отправляются на уборку
     db.execute(text("""
@@ -491,7 +512,7 @@ def check_out_booking(db: Session, booking_id: int) -> dict:
     recalculation_required = (
         actual_out.date() != row["planned_check_out"].date()
     )
-    
+
     db.execute(text("""
         INSERT INTO event_logs (
             employee_id, action_type, object_type, object_id,
@@ -519,9 +540,10 @@ def check_out_booking(db: Session, booking_id: int) -> dict:
         ),
     }
 
+
 def recalculate_booking_cost(db: Session, booking_id: int) -> dict:
     booking = db.execute(text("""
-        SELECT b.total_cost, bs.title AS status
+        SELECT b.status_id, b.total_cost, bs.title AS status
         FROM bookings b
         JOIN booking_statuses bs ON bs.id = b.status_id
         WHERE b.id = :id
@@ -531,7 +553,7 @@ def recalculate_booking_cost(db: Session, booking_id: int) -> dict:
     if booking is None:
         raise BookingNotFoundException()
 
-    if booking["status"] != "Завершено":
+    if booking["status_id"] != references.booking_statuses["completed"]:
         raise ConflictException(
             "Перерасчёт возможен только после выселения"
         )
@@ -613,11 +635,14 @@ def recalculate_booking_cost(db: Session, booking_id: int) -> dict:
     }
 
 
-
 def update_booking(db: Session, booking_id: int, cmd: "UpdateBooking") -> None:
     booking = db.execute(text("""
-        SELECT b.check_in, b.check_out, b.guests_count,
-               bs.title AS status
+        SELECT
+            b.status_id,
+            b.check_in,
+            b.check_out,
+            b.guests_count,
+            bs.title AS status
         FROM bookings b
         JOIN booking_statuses bs ON bs.id = b.status_id
         WHERE b.id = :id
@@ -627,14 +652,21 @@ def update_booking(db: Session, booking_id: int, cmd: "UpdateBooking") -> None:
     if booking is None:
         raise BookingNotFoundException()
 
-    if booking["status"] in ("Завершено", "Отменено"):
+    if booking["status_id"] in (
+        references.booking_statuses["completed"],
+        references.booking_statuses["cancelled"],
+    ):
         raise ConflictException(
             f"Нельзя изменить бронь в статусе «{booking['status']}»"
         )
 
     rooms = db.execute(text("""
-        SELECT br.id AS booking_room_id, br.room_id,
-               rt.capacity, rt.base_rate, rt.season_coeff
+        SELECT
+            br.id AS booking_room_id,
+            br.room_id,
+            rt.capacity,
+            rt.base_rate,
+            rt.season_coeff
         FROM booking_rooms br
         JOIN rooms r ON r.id = br.room_id
         JOIN room_types rt ON rt.id = r.room_type_id
@@ -657,7 +689,10 @@ def update_booking(db: Session, booking_id: int, cmd: "UpdateBooking") -> None:
     if new_check_out <= new_check_in:
         raise ConflictException("Дата выезда должна быть позже даты заезда")
 
-    if booking["status"] == "Исполняется" and new_check_out <= datetime.now():
+    if (
+        booking["status_id"] == references.booking_statuses["in_progress"]
+        and new_check_out <= datetime.now()
+    ):
         raise ConflictException("Нельзя продлить бронь на прошедшие даты")
 
     if new_room_id is not None:
@@ -666,7 +701,7 @@ def update_booking(db: Session, booking_id: int, cmd: "UpdateBooking") -> None:
                 "Для группового бронирования используйте перенос номера"
             )
 
-        if booking["status"] == "Исполняется":
+        if booking["status_id"] == references.booking_statuses["in_progress"]:
             raise ConflictException(
                 "Для смены номера при заселённой брони используйте перенос"
             )
@@ -695,7 +730,7 @@ def update_booking(db: Session, booking_id: int, cmd: "UpdateBooking") -> None:
     if new_guests > sum(room["capacity"] for room in target_rooms):
         raise CapacityExceededException()
 
-        # Блокируем номера на время изменения бронирования
+    # Блокируем номера на время изменения бронирования
     for room_id in sorted(set(room["room_id"] for room in target_rooms)):
         db.execute(text("""
             SELECT id
@@ -710,16 +745,17 @@ def update_booking(db: Session, booking_id: int, cmd: "UpdateBooking") -> None:
             SELECT 1
             FROM booking_rooms br
             JOIN bookings b ON b.id = br.booking_id
-            JOIN booking_statuses bs ON bs.id = b.status_id
             WHERE br.room_id = :room_id
               AND br.booking_id <> :id
-              AND bs.title NOT IN ('Отменено', 'Завершено')
+              AND b.status_id NOT IN (:cancelled_id, :completed_id)
               AND b.check_in < :check_out
               AND b.check_out > :check_in
             LIMIT 1
         """), {
             "room_id": room["room_id"],
             "id": booking_id,
+            "cancelled_id": references.booking_statuses["cancelled"],
+            "completed_id": references.booking_statuses["completed"],
             "check_in": new_check_in,
             "check_out": new_check_out,
         }).first()
@@ -753,8 +789,10 @@ def update_booking(db: Session, booking_id: int, cmd: "UpdateBooking") -> None:
 
     db.execute(text("""
         UPDATE bookings
-        SET check_in = :ci, check_out = :co,
-            guests_count = :gc, total_cost = :total
+        SET check_in = :ci,
+            check_out = :co,
+            guests_count = :gc,
+            total_cost = :total
         WHERE id = :id
     """), {
         "ci": new_check_in,
@@ -789,9 +827,17 @@ def update_booking(db: Session, booking_id: int, cmd: "UpdateBooking") -> None:
     db.commit()
 
 
-
-def change_dates(db: Session, booking_id: int, check_in: datetime, check_out: datetime) -> None:
-    update_booking(db, booking_id, UpdateBooking(check_in=check_in, check_out=check_out))
+def change_dates(
+    db: Session,
+    booking_id: int,
+    check_in: datetime,
+    check_out: datetime,
+) -> None:
+    update_booking(
+        db,
+        booking_id,
+        UpdateBooking(check_in=check_in, check_out=check_out),
+    )
 
 
 def assign_booking_responsible(
@@ -877,4 +923,3 @@ def assign_booking_responsible(
     )
 
     db.commit()
-

@@ -22,6 +22,8 @@ from app.queries.rooms import (
     list_rooms,
 )
 
+from app.core.permissions import require_permission
+
 router = APIRouter(prefix="/rooms", tags=["Номера"])
 
 CHECK_IN_TIME = time(14, 0)
@@ -86,12 +88,19 @@ def index(
 
 
 @router.get("/statuses", response_model=list[RoomStatusResponse])
-def statuses(db: Session = Depends(get_db)):
+def statuses(
+    db: Session = Depends(get_db),
+    current_employee=Depends(require_permission("rooms.read")),
+):
     return list_room_statuses(db)
 
 
 @router.get("/{room_id}", response_model=RoomResponse)
-def show(room_id: int, db: Session = Depends(get_db)):
+def show(
+    room_id: int,
+    db: Session = Depends(get_db),
+    current_employee=Depends(require_permission("rooms.read")),
+):
     return get_room(db, room_id)
 
 
@@ -100,6 +109,7 @@ def update_status(
     room_id: int,
     payload: RoomStatusChange,
     db: Session = Depends(get_db),
+    current_employee=Depends(require_permission("rooms.status")),
 ):
     change_room_status(
         db,

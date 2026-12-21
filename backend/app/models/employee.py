@@ -9,6 +9,7 @@ class Role(Base):
     __tablename__ = "roles"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
     title: Mapped[str] = mapped_column(String(100), unique=True)
     rights: Mapped[list[str]] = mapped_column(
         ARRAY(Text), server_default=text("'{}'")

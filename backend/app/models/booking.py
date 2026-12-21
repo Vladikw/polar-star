@@ -11,6 +11,7 @@ class BookingStatus(Base):
     __tablename__ = "booking_statuses"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
     title: Mapped[str] = mapped_column(String(50), unique=True)
 
 
@@ -18,6 +19,7 @@ class BookingSource(Base):
     __tablename__ = "booking_sources"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
     title: Mapped[str] = mapped_column(String(50), unique=True)
 
 
