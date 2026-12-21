@@ -26,3 +26,4 @@ backup_*.sql
 
 polar_schema.sql
 polar_seed.sql
+polar_*.sql

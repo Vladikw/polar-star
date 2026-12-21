@@ -1,6 +1,7 @@
 import random
 import uuid
 from datetime import datetime
+from app.services.email_service import send_booking_confirmation
 
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
@@ -426,6 +427,7 @@ def pay_booking(db: Session, booking_id: int) -> dict:
         return {"success": False, "expired": True}
 
     # 3. Случайно определяем результат оплаты
+    operation_id = f"OP-{uuid.uuid4().hex[:12].upper()}"
     if random.random() < 0.7:
         # Оплата успешна
         db.execute(text("""
@@ -438,24 +440,51 @@ def pay_booking(db: Session, booking_id: int) -> dict:
         """), {"id": booking_id})
 
         db.execute(text("""
+            INSERT INTO payments (booking_id, status_id, amount, operation_id, paid_at)
+            SELECT b.id,
+                   (SELECT id FROM payment_statuses WHERE title = 'Оплачен'),
+                   b.total_cost,
+                   :operation_id,
+                   NOW()
+            FROM bookings b
+            WHERE b.id = :id
+        """), {"id": booking_id, "operation_id": operation_id})
+
+        db.execute(text("""
             INSERT INTO event_logs (
                 employee_id, action_type, object_type, object_id,
                 old_value, new_value
             )
             VALUES (
-                NULL, 'Подтверждение', 'booking', :id,
+                NULL, 'Оплата', 'booking', :id,
                 'Создано', 'Подтверждено'
             )
         """), {"id": booking_id})
 
         db.commit()
 
-        return {"success": True, "expired": False}
+        # Письмо-подтверждение после успешной оплаты
+        booking = get_booking(db, booking_id)
+        try:
+            send_booking_confirmation(booking)
+        except Exception as exc:
+            print(f"[email] Не удалось отправить письмо по брони {booking_id}: {exc}")
+
+        return {"success": True, "expired": False, "operation_id": operation_id}
 
     # Оплата не прошла - бронь остается созданной
+    db.execute(text("""
+        INSERT INTO payments (booking_id, status_id, amount, operation_id)
+        SELECT b.id,
+               (SELECT id FROM payment_statuses WHERE title = 'Отклонен'),
+               b.total_cost,
+               :operation_id
+        FROM bookings b
+        WHERE b.id = :id
+    """), {"id": booking_id, "operation_id": operation_id})
     db.commit()
 
-    return {"success": False, "expired": False}
+    return {"success": False, "expired": False, "operation_id": operation_id}
 
 
 def check_in_booking(db: Session, booking_id: int) -> None:
