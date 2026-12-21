@@ -1,3 +1,4 @@
+import random
 import uuid
 from datetime import datetime
 
@@ -21,6 +22,38 @@ from app.core.exceptions import (
     ConflictException,
     EmployeeNotFoundException,
 )
+
+def expire_unpaid_bookings(db: Session) -> None:
+    expired_ids = db.execute(text("""
+        UPDATE bookings
+        SET status_id = (
+            SELECT id
+            FROM booking_statuses
+            WHERE title = 'Отменено'
+        )
+        WHERE status_id = (
+            SELECT id
+            FROM booking_statuses
+            WHERE title = 'Создано'
+        )
+          AND created_at <= NOW() - INTERVAL '15 minutes'
+        RETURNING id
+    """)).scalars().all()
+
+    for booking_id in expired_ids:
+        db.execute(text("""
+            INSERT INTO event_logs (
+                employee_id, action_type, object_type, object_id,
+                old_value, new_value
+            )
+            VALUES (
+                NULL, 'Отмена', 'booking', :id,
+                'Создано', 'Отменено'
+            )
+        """), {"id": booking_id})
+
+    if expired_ids:
+        db.commit()
 
 
 class CreateBooking(BaseModel):
@@ -62,6 +95,8 @@ def create_booking(
     cmd: CreateBooking,
     guest_cmd: "GuestCreate | None" = None,
 ) -> dict:
+
+    expire_unpaid_bookings(db)
 
     # 1. Проверяем или создаём гостя
     if guest_cmd is not None:
@@ -183,14 +218,12 @@ def create_booking(
     for item in room_costs:
         db.execute(text("""
             INSERT INTO booking_rooms
-                (booking_id, room_id, cost, check_in, check_out, is_active)
-            VALUES (:booking_id, :room_id, :cost, :check_in, :check_out, TRUE)
+                (booking_id, room_id, cost)
+            VALUES (:booking_id, :room_id, :cost)
         """), {
             "booking_id": booking_id,
             "room_id": item["room_id"],
             "cost": item["cost"],
-            "check_in": cmd.check_in,
-            "check_out": cmd.check_out,
         })
 
     # 9. Записываем действие в журнал
@@ -343,6 +376,86 @@ def confirm_booking(db: Session, booking_id: int) -> None:
     """), {"id": booking_id})
 
     db.commit()
+
+
+def pay_booking(db: Session, booking_id: int) -> dict:
+    # 1. Получаем бронирование и блокируем его на время операции
+    row = db.execute(text("""
+        SELECT
+            bs.title AS status,
+            b.created_at,
+            b.created_at <= NOW() - INTERVAL '15 minutes' AS expired
+        FROM bookings b
+        JOIN booking_statuses bs ON bs.id = b.status_id
+        WHERE b.id = :id
+        FOR UPDATE OF b
+    """), {"id": booking_id}).mappings().first()
+
+    if row is None:
+        raise BookingNotFoundException()
+
+    if row["status"] != "Создано":
+        if row["status"] == "Отменено" and row["expired"]:
+            db.commit()
+            return {"success": False, "expired": True}
+
+        raise ConflictException(
+            f"Нельзя оплатить бронь в статусе «{row['status']}»"
+        )
+    
+    # 2. Проверяем, не истекли ли 15 минут
+    if row["expired"]:
+        db.execute(text("""
+            UPDATE bookings
+            SET status_id = (
+                SELECT id FROM booking_statuses
+                WHERE title = 'Отменено'
+            )
+            WHERE id = :id
+        """), {"id": booking_id})
+
+        db.execute(text("""
+            INSERT INTO event_logs (
+                employee_id, action_type, object_type, object_id
+            )
+            VALUES (NULL, 'Отмена', 'booking', :id)
+        """), {"id": booking_id})
+
+        db.commit()
+
+        return {"success": False, "expired": True}
+
+    # 3. Случайно определяем результат оплаты
+    if random.random() < 0.7:
+        # Оплата успешна
+        db.execute(text("""
+            UPDATE bookings
+            SET status_id = (
+                SELECT id FROM booking_statuses
+                WHERE title = 'Подтверждено'
+            )
+            WHERE id = :id
+        """), {"id": booking_id})
+
+        db.execute(text("""
+            INSERT INTO event_logs (
+                employee_id, action_type, object_type, object_id,
+                old_value, new_value
+            )
+            VALUES (
+                NULL, 'Подтверждение', 'booking', :id,
+                'Создано', 'Подтверждено'
+            )
+        """), {"id": booking_id})
+
+        db.commit()
+
+        return {"success": True, "expired": False}
+
+    # Оплата не прошла - бронь остается созданной
+    db.commit()
+
+    return {"success": False, "expired": False}
 
 
 def check_in_booking(db: Session, booking_id: int) -> None:

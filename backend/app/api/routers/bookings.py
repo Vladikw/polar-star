@@ -1,4 +1,4 @@
-from datetime import datetime
+﻿from datetime import datetime
 from fastapi import APIRouter, Depends, status, Query
 from sqlalchemy.orm import Session
 from app.core.exceptions import InvalidDateRangeException
@@ -31,14 +31,16 @@ from app.commands.bookings import (
     update_booking,
     assign_booking_responsible,
     recalculate_booking_cost,
+    expire_unpaid_bookings,
+    pay_booking,
 )
- 
+
 from app.queries.rooms import find_available_rooms
 from app.queries.bookings import list_bookings
 from app.queries.employees import get_booking_responsible_candidates
 
 
-router = APIRouter(prefix="/bookings", tags=["Бронирования"])
+router = APIRouter(prefix="/bookings", tags=["Р‘СЂРѕРЅРёСЂРѕРІР°РЅРёСЏ"])
 
 
 @router.get("/available", response_model=list[AvailableRoomResponse])
@@ -50,6 +52,9 @@ def available_rooms(
 ):
     if check_out <= check_in:
         raise InvalidDateRangeException()
+
+    expire_unpaid_bookings(db)
+
     return find_available_rooms(db, check_in, check_out, guests_count, hotel_id, wishes)
 
 
@@ -110,6 +115,9 @@ def confirm(
 ):
     confirm_booking(db, booking_id)
 
+@router.post("/{booking_id}/pay")
+def pay(booking_id: int, db: Session = Depends(get_db)):
+    return pay_booking(db, booking_id)
 
 @router.post("/{booking_id}/check-in", status_code=status.HTTP_204_NO_CONTENT)
 def check_in(
@@ -151,7 +159,7 @@ def cancel(
     current_employee=Depends(require_permission("bookings.update")),
 ):
     cancel_booking(db, booking_id)
- 
+
 
 @router.put("/{booking_id}", response_model=BookingResponse)
 def update(
