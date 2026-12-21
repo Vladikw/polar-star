@@ -21,6 +21,17 @@ export type Room = {
   total_cost: string;
 };
 
+export type FloorPlanRoom = {
+  room_id: number;
+  number: string;
+  floor: number;
+  plan_position: string | null;
+  room_type: string;
+  capacity: number;
+  is_free: boolean;
+};
+
+
 export async function getHotels(): Promise<Hotel[]> {
   const res = await fetch(`${API_URL}/hotels`);
   if (!res.ok) throw new Error('Не удалось загрузить отели');
@@ -123,6 +134,28 @@ export async function payBooking(
       'Не удалось выполнить оплату. Попробуйте ещё раз.';
 
     throw new Error(message);
+  }
+
+  return res.json();
+}
+
+export async function getFloorPlan(params: {
+  hotelId: string;
+  floor: number;
+  checkIn: string;
+  checkOut: string;
+}): Promise<FloorPlanRoom[]> {
+  const query = new URLSearchParams({
+    hotel_id: params.hotelId,
+    floor: String(params.floor),
+    check_in: params.checkIn,
+    check_out: params.checkOut,
+  });
+
+  const res = await fetch(`${API_URL}/rooms/plan?${query}`);
+
+  if (!res.ok) {
+    throw new Error('Не удалось загрузить планировку этажа');
   }
 
   return res.json();

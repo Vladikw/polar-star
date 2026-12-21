@@ -1,5 +1,4 @@
-
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Room } from '../api';
 
 type RoomModalProps = {
@@ -8,9 +7,15 @@ type RoomModalProps = {
   onBook: () => void;
 };
 
-const roomImages = [
+const defaultRoomImages = [
   '/images/rooms/room-101-main.png',
   '/images/rooms/room-101-gallery.png',
+];
+
+const khibinyStandardImages = [
+  '/images/rooms/khibiny/standard-1.jpg',
+  '/images/rooms/khibiny/standard-2.jpg',
+  '/images/rooms/khibiny/standard-3.jpg',
 ];
 
 export default function RoomModal({
@@ -18,12 +23,25 @@ export default function RoomModal({
   onClose,
   onBook,
 }: RoomModalProps) {
+  const isKhibinyStandard =
+    room.hotel_id === 1 && room.room_type === 'Стандарт';
+
+  const roomImages = isKhibinyStandard
+    ? khibinyStandardImages
+    : defaultRoomImages;
+
   const [activeImage, setActiveImage] = useState(0);
   const [activeTab, setActiveTab] = useState<'photos' | 'plan'>('photos');
 
+  useEffect(() => {
+    setActiveImage(0);
+    setActiveTab('photos');
+  }, [room.room_id]);
+
   function changeImage(direction: number) {
     setActiveImage(
-      (current) => (current + direction + roomImages.length) % roomImages.length,
+      (current) =>
+        (current + direction + roomImages.length) % roomImages.length,
     );
   }
 
@@ -90,53 +108,60 @@ export default function RoomModal({
                   className="w-full h-64 md:h-96 object-cover"
                 />
 
-                <button
-                  type="button"
-                  onClick={() => changeImage(-1)}
-                  aria-label="Предыдущее фото"
-                  className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/90 text-navy"
-                >
-                  <span className="material-symbols-outlined">
-                    chevron_left
-                  </span>
-                </button>
+                {roomImages.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => changeImage(-1)}
+                      aria-label="Предыдущее фото"
+                      className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/90 text-navy"
+                    >
+                      <span className="material-symbols-outlined">
+                        chevron_left
+                      </span>
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => changeImage(1)}
-                  aria-label="Следующее фото"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/90 text-navy"
-                >
-                  <span className="material-symbols-outlined">
-                    chevron_right
-                  </span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => changeImage(1)}
+                      aria-label="Следующее фото"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/90 text-navy"
+                    >
+                      <span className="material-symbols-outlined">
+                        chevron_right
+                      </span>
+                    </button>
 
-                <span className="absolute bottom-3 right-3 bg-navy/80 text-white text-xs px-3 py-1 rounded-full">
-                  {activeImage + 1} / {roomImages.length}
-                </span>
+                    <span className="absolute bottom-3 right-3 bg-navy/80 text-white text-xs px-3 py-1 rounded-full">
+                      {activeImage + 1} / {roomImages.length}
+                    </span>
+                  </>
+                )}
               </div>
 
-              <div className="flex gap-3 mt-3">
-                {roomImages.map((image, index) => (
-                  <button
-                    key={image}
-                    type="button"
-                    onClick={() => setActiveImage(index)}
-                    className={`w-24 h-16 rounded-lg overflow-hidden border-2 ${
-                      activeImage === index
-                        ? 'border-fjord'
-                        : 'border-transparent'
-                    }`}
-                  >
-                    <img
-                      src={image}
-                      alt={`Миниатюра ${index + 1}`}
-                      className="w-full h-full object-cover"
-                    />
-                  </button>
-                ))}
-              </div>
+              {roomImages.length > 1 && (
+                <div className="flex gap-3 mt-3">
+                  {roomImages.map((image, index) => (
+                    <button
+                      key={image}
+                      type="button"
+                      onClick={() => setActiveImage(index)}
+                      aria-label={`Открыть фотографию ${index + 1}`}
+                      className={`w-24 h-16 rounded-lg overflow-hidden border-2 ${
+                        activeImage === index
+                          ? 'border-fjord'
+                          : 'border-transparent'
+                      }`}
+                    >
+                      <img
+                        src={image}
+                        alt={`Миниатюра ${index + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
             </>
           ) : (
             <div className="bg-mist rounded-xl p-5 md:p-8">
