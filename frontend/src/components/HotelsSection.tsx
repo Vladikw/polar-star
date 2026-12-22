@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getHotels, type Hotel } from '../api';
+import HotelModal from './HotelModal';
 
 const HOTEL_IMAGES = [
   '/images/hotels/hotel-1.jpg',
@@ -39,13 +40,14 @@ function HotelImage({ hotel }: { hotel: Hotel }) {
 export default function HotelsSection() {
   const [hotels, setHotels] = useState<Hotel[]>([]);
   const [error, setError] = useState('');
+  const [selected, setSelected] = useState<Hotel | null>(null);
 
   useEffect(() => {
     getHotels().then(setHotels).catch((e) => setError(e.message));
   }, []);
 
   return (
-    <section className="max-w-7xl mx-auto px-6 md:px-12 pt-20 pb-5" id="hotels">
+    <section className="max-w-7xl mx-auto px-6 md:px-12 pt-20 pb-24" id="hotels">
       <div className="mb-12">
         <span className="text-xs uppercase tracking-wider text-fjord">Коллекция локаций</span>
         <h2 className="text-3xl md:text-4xl font-semibold text-navy mt-1 font-dela">Наши отели</h2>
@@ -73,15 +75,25 @@ export default function HotelsSection() {
                     от {Number(hotel.min_price).toLocaleString('ru-RU')} ₽ / ночь
                   </span>
                 )}
-                <a href="#booking" className="text-sm font-semibold text-navy flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setSelected(hotel)}
+                  className="text-sm font-semibold text-navy flex items-center gap-1 hover:text-fjord"
+                >
                   Подробнее
                   <span className="material-symbols-outlined text-base">arrow_forward</span>
-                </a>
+                </button>
               </div>
             </div>
           </article>
         ))}
       </div>
+
+      {selected && (
+        <HotelModal hotel={selected} onClose={() => setSelected(null)}>
+          <HotelImage hotel={selected} />
+        </HotelModal>
+      )}
     </section>
   );
 }

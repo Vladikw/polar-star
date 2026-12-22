@@ -3,10 +3,11 @@ const API_URL = 'http://localhost:8000';
 export type Hotel = {
   id: number;
   name: string;
+  address: string; // добавили
   place: string | null;
   description: string | null;
   image_url: string | null;
-  min_price: string | null; // Decimal приходит строкой
+  min_price: string | null;
 };
 
 export type Room = {
