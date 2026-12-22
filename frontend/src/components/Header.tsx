@@ -51,6 +51,7 @@ export default function Header({ compact = false }: Props) {
           <a className="hover:text-gold" href="#booking">бронь</a>
           <a className="hover:text-gold" href="#about">о нас</a>
           <a className="hover:text-gold" href="#footer">контакты</a>
+          <a className="hover:text-gold"href="/login">Войти</a>
         </nav>
       </div>
 

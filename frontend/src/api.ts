@@ -160,3 +160,68 @@ export async function getFloorPlan(params: {
 
   return res.json();
 }
+
+// ===== Сотрудники: вход и текущий пользователь =====
+
+export type RoleCode = 'admin' | 'manager' | 'system_admin';
+
+export type Me = {
+  id: number;
+  login: string;
+  first_name: string;
+  last_name: string;
+  middle_name: string | null;
+  hotel_id: number | null;
+  role_id: number;
+  role_code: RoleCode;
+  role_title: string;
+  rights: string[];
+};
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// Запрос с cookie авторизации (нужен для страниц сотрудников)
+export async function apiGet<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, {
+    credentials: 'include',
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    const message =
+      body?.error?.message ??
+      (typeof body?.detail === 'string' ? body.detail : null) ??
+      `Ошибка ${res.status}`;
+    throw new ApiError(message, res.status);
+  }
+  return res.status === 204 ? (undefined as T) : res.json();
+}
+
+export const login = (loginValue: string, password: string) =>
+  apiGet<Me>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ login: loginValue, password }),
+  });
+
+export const getMe = () => apiGet<Me>('/auth/me');
+
+export const logout = () => apiGet<unknown>('/auth/logout', { method: 'POST' });
+
+export const HOME: Record<RoleCode, string> = {
+  admin: '/admin',
+  manager: '/manager',
+  system_admin: '/sysadmin',
+};
+
+export const apiPost = <T,>(path: string, body?: unknown) =>
+  apiGet<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
+
+export const apiPut = <T,>(path: string, body?: unknown) =>
+  apiGet<T>(path, { method: 'PUT', body: body === undefined ? undefined : JSON.stringify(body) });

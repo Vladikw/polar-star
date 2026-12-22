@@ -33,6 +33,7 @@ class EmployeeAuthResponse(BaseModel):
     middle_name: str | None
     hotel_id: int | None
     role_id: int
+    role_code: str
     role_title: str
     rights: list[str]
 
@@ -47,6 +48,7 @@ def make_employee_response(employee: Employee, role: Role):
         hotel_id=employee.hotel_id,
         role_id=role.id,
         role_title=role.title,
+        role_code=role.code,
         rights=role.rights or [],
     )
 

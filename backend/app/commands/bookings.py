@@ -222,12 +222,15 @@ def create_booking(
     for item in room_costs:
         db.execute(text("""
             INSERT INTO booking_rooms
-                (booking_id, room_id, cost)
-            VALUES (:booking_id, :room_id, :cost)
+                (booking_id, room_id, cost, check_in, check_out)
+            VALUES
+                (:booking_id, :room_id, :cost, :check_in, :check_out)
         """), {
             "booking_id": booking_id,
             "room_id": item["room_id"],
             "cost": item["cost"],
+            "check_in": cmd.check_in,
+            "check_out": cmd.check_out,
         })
 
     # 9. Записываем действие в журнал
