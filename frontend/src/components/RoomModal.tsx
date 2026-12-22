@@ -8,15 +8,9 @@ type RoomModalProps = {
   onBook: () => void;
 };
 
-const defaultRoomImages = [
+const fallbackImages = [
   '/images/rooms/room-101-main.png',
   '/images/rooms/room-101-gallery.png',
-];
-
-const khibinyStandardImages = [
-  '/images/rooms/khibiny/standard-1.jpg',
-  '/images/rooms/khibiny/standard-2.jpg',
-  '/images/rooms/khibiny/standard-3.jpg',
 ];
 
 export default function RoomModal({
@@ -24,12 +18,10 @@ export default function RoomModal({
   onClose,
   onBook,
 }: RoomModalProps) {
-  const isKhibinyStandard =
-    room.hotel_id === 1 && room.room_type === 'Стандарт';
-
-  const roomImages = isKhibinyStandard
-    ? khibinyStandardImages
-    : defaultRoomImages;
+  const roomImages =
+    room.image_urls && room.image_urls.length > 0
+      ? room.image_urls
+      : fallbackImages;
 
   const [activeImage, setActiveImage] = useState(0);
 

@@ -19,6 +19,7 @@ export type Room = {
   room_type: string;
   capacity: number;
   total_cost: string;
+  image_urls: string[];
 };
 
 export type FloorPlanRoom = {

@@ -1,6 +1,41 @@
 import { useEffect, useState } from 'react';
 import { getHotels, type Hotel } from '../api';
 
+const HOTEL_IMAGES = [
+  '/images/hotels/hotel-1.jpg',
+  '/images/hotels/hotel-2.jpg',
+  '/images/hotels/hotel-3.jpg',
+];
+
+function fallbackImage(hotel: Hotel): string {
+  const text = `${hotel.name} ${hotel.place ?? ''}`.toLowerCase();
+  if (text.includes('хибин')) return '/images/hotels/hotel-3.jpg';
+  if (text.includes('север')) return '/images/hotels/hotel-2.jpg';
+  if (text.includes('центр')) return '/images/hotels/hotel-1.jpg';
+  return HOTEL_IMAGES[(Math.max(hotel.id, 1) - 1) % HOTEL_IMAGES.length];
+}
+
+function HotelImage({ hotel }: { hotel: Hotel }) {
+  const fallback = fallbackImage(hotel);
+  const [src, setSrc] = useState(hotel.image_url || fallback);
+
+  useEffect(() => {
+    setSrc(hotel.image_url || fallback);
+  }, [hotel.image_url, fallback]);
+
+  return (
+    <img
+      src={src}
+      alt={hotel.name}
+      loading="lazy"
+      className="w-full h-full object-cover"
+      onError={() => {
+        if (src !== fallback) setSrc(fallback);
+      }}
+    />
+  );
+}
+
 export default function HotelsSection() {
   const [hotels, setHotels] = useState<Hotel[]>([]);
   const [error, setError] = useState('');
@@ -21,10 +56,8 @@ export default function HotelsSection() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
         {hotels.map((hotel) => (
           <article key={hotel.id} className="bg-white rounded-2xl overflow-hidden card-shadow flex flex-col">
-            <div className="relative aspect-[4/3]">
-              {hotel.image_url && (
-                <img src={hotel.image_url} alt={hotel.name} className="w-full h-full object-cover" />
-              )}
+            <div className="relative aspect-[4/3] bg-mist">
+              <HotelImage hotel={hotel} />
               {hotel.place && (
                 <span className="absolute top-3 right-3 bg-navy/85 text-white text-xs px-3 py-1 rounded-full">
                   {hotel.place}
