@@ -20,3 +20,4 @@ class RoomTypeResponse(BaseModel):
     capacity: int
     base_rate: Decimal
     season_coeff: Decimal
+    image_urls: list[str] = []

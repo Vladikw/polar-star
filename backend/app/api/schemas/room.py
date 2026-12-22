@@ -27,6 +27,7 @@ class AvailableRoomResponse(BaseModel):
     room_type: str
     capacity: int
     total_cost: Decimal
+    image_urls: list[str] = []
 
 
 class FloorPlanRoomResponse(BaseModel):
@@ -61,3 +62,4 @@ class RoomResponse(BaseModel):
     floor: int
     equipment: str | None
     plan_position: str | None
+    image_urls: list[str] = []

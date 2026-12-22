@@ -47,7 +47,8 @@ def find_available_rooms(
                    rt.title AS room_type,
                    rt.capacity,
                    rt.base_rate,
-                   rt.season_coeff
+                   rt.season_coeff,
+                   rt.image_urls
             FROM rooms r
             JOIN hotels h ON h.id = r.hotel_id
             JOIN room_types rt ON rt.id = r.room_type_id
