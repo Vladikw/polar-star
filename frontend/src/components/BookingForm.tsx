@@ -50,6 +50,8 @@ export default function BookingForm({ compact = false }: Props) {
   const inputClass =
     'w-full h-12 bg-mist border border-line/40 rounded-lg px-4 text-navy focus:outline-none focus:bg-white focus:border-fjord';
 
+  const selectClass = `${inputClass} appearance-none pr-10`;
+
   const labelClass =
     'block text-xs uppercase font-semibold text-fjord mb-1.5';
 
@@ -81,36 +83,50 @@ export default function BookingForm({ compact = false }: Props) {
               <label htmlFor="hotel" className={labelClass}>
                 Отель
               </label>
-              <select
-                id="hotel"
-                className={inputClass}
-                value={hotel}
-                onChange={(e) => setHotel(e.target.value)}
-              >
-                <option value="">Любой отель</option>
-                {hotels.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.name}{h.place && ` (${h.place})`}
-                  </option>
-                ))}
-              </select>
+
+              <div className="relative">
+                <select
+                  id="hotel"
+                  className={selectClass}
+                  value={hotel}
+                  onChange={(e) => setHotel(e.target.value)}
+                >
+                  <option value="">Любой отель</option>
+                  {hotels.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.name}{h.place && ` (${h.place})`}
+                    </option>
+                  ))}
+                </select>
+
+                <span className="material-symbols-outlined pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-muted">
+                  expand_more
+                </span>
+              </div>
             </div>
 
             <div>
               <label htmlFor="guests" className={labelClass}>
                 Гости
               </label>
-              <select
-                id="guests"
-                className={inputClass}
-                value={guests}
-                onChange={(e) => setGuests(e.target.value)}
-              >
-                <option value="1">1 гость</option>
-                <option value="2">2 гостя</option>
-                <option value="3">3 гостя</option>
-                <option value="4">4 гостя</option>
-              </select>
+
+              <div className="relative">
+                <select
+                  id="guests"
+                  className={selectClass}
+                  value={guests}
+                  onChange={(e) => setGuests(e.target.value)}
+                >
+                  <option value="1">1 гость</option>
+                  <option value="2">2 гостя</option>
+                  <option value="3">3 гостя</option>
+                  <option value="4">4 гостя</option>
+                </select>
+
+                <span className="material-symbols-outlined pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-muted">
+                  expand_more
+                </span>
+              </div>
             </div>
 
             <div>
@@ -157,4 +173,4 @@ export default function BookingForm({ compact = false }: Props) {
       </div>
     </section>
   );
-}
+} 

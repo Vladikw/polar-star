@@ -229,3 +229,61 @@ def get_room(db: Session, room_id: int) -> dict:
         raise RoomNotFoundException()
 
     return dict(row)
+
+
+def find_available_rooms_for_group(
+    db: Session,
+    check_in: datetime,
+    check_out: datetime,
+    hotel_id: int | None,
+    wishes: str | None,
+) -> list[dict]:
+    pattern = f"%{wishes.strip()}%" if wishes and wishes.strip() else None
+
+    rows = db.execute(
+        text(f"""
+            SELECT r.id AS room_id,
+                   h.id AS hotel_id,
+                   h.name AS hotel_name,
+                   r.number,
+                   r.floor,
+                   r.equipment,
+                   rt.title AS room_type,
+                   rt.capacity,
+                   rt.base_rate,
+                   rt.season_coeff
+            FROM rooms r
+            JOIN hotels h ON h.id = r.hotel_id
+            JOIN room_types rt ON rt.id = r.room_type_id
+            WHERE (
+                  CAST(:hotel_id AS INTEGER) IS NULL
+                  OR r.hotel_id = CAST(:hotel_id AS INTEGER)
+              )
+              AND (
+                  CAST(:pattern AS TEXT) IS NULL
+                  OR r.equipment ILIKE CAST(:pattern AS TEXT)
+              )
+              AND NOT {_busy("r.id")}
+            ORDER BY h.id, r.number
+        """),
+        {
+            "hotel_id": hotel_id,
+            "pattern": pattern,
+            "check_in": check_in,
+            "check_out": check_out,
+        },
+    ).mappings().all()
+
+    rooms = []
+
+    for row in rows:
+        room = dict(row)
+        room["total_cost"] = calc_cost(
+            room.pop("base_rate"),
+            room.pop("season_coeff"),
+            check_in,
+            check_out,
+        )
+        rooms.append(room)
+
+    return rooms

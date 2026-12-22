@@ -35,12 +35,15 @@ from app.commands.bookings import (
     pay_booking,
 )
 
-from app.queries.rooms import find_available_rooms
+from app.queries.rooms import (
+    find_available_rooms,
+    find_available_rooms_for_group,
+)
 from app.queries.bookings import list_bookings
 from app.queries.employees import get_booking_responsible_candidates
 
 
-router = APIRouter(prefix="/bookings", tags=["Р‘СЂРѕРЅРёСЂРѕРІР°РЅРёСЏ"])
+router = APIRouter(prefix="/bookings", tags=["Бронирования"])
 
 
 @router.get("/available", response_model=list[AvailableRoomResponse])
@@ -56,6 +59,31 @@ def available_rooms(
     expire_unpaid_bookings(db)
 
     return find_available_rooms(db, check_in, check_out, guests_count, hotel_id, wishes)
+
+
+@router.get(
+    "/available-for-group",
+    response_model=list[AvailableRoomResponse],
+)
+def available_rooms_for_group(
+    check_in: datetime,
+    check_out: datetime,
+    hotel_id: int | None = None,
+    wishes: str | None = None,
+    db: Session = Depends(get_db),
+):
+    if check_out <= check_in:
+        raise InvalidDateRangeException()
+
+    expire_unpaid_bookings(db)
+
+    return find_available_rooms_for_group(
+        db,
+        check_in,
+        check_out,
+        hotel_id,
+        wishes,
+    )
 
 
 @router.get("", response_model=list[BookingListItem])

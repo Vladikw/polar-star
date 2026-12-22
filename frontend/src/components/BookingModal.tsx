@@ -1,4 +1,3 @@
-
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   createBooking,
@@ -9,6 +8,7 @@ import {
 
 type Props = {
   room: Room;
+  selectedRooms?: Room[];
   checkIn: string;
   checkOut: string;
   guests: string;
@@ -21,11 +21,19 @@ function formatDate(value: string) {
 
 export default function BookingModal({
   room,
+  selectedRooms,
   checkIn,
   checkOut,
   guests,
   onClose,
 }: Props) {
+  const bookedRooms = selectedRooms?.length ? selectedRooms : [room];
+
+  const totalCost = bookedRooms.reduce(
+    (sum, item) => sum + Number(item.total_cost),
+    0,
+  );
+
   const [lastName, setLastName] = useState('');
   const [firstName, setFirstName] = useState('');
   const [middleName, setMiddleName] = useState('');
@@ -61,8 +69,6 @@ export default function BookingModal({
       if (remaining === 0 && !expiryHandled.current) {
         expiryHandled.current = true;
         setExpired(true);
-
-        // Сообщаем серверу, что время бронирования истекло.
         payBooking(booking!.id).catch(() => {});
       }
     }
@@ -81,7 +87,7 @@ export default function BookingModal({
 
     try {
       const result = await createBooking({
-        room_ids: [room.room_id],
+        room_ids: bookedRooms.map((item) => item.room_id),
         check_in: checkIn,
         check_out: checkOut,
         guests_count: Number(guests),
@@ -114,7 +120,6 @@ export default function BookingModal({
     setPaymentLoading(true);
 
     try {
-      // Небольшая задержка для отображения загрузки.
       await new Promise((resolve) => setTimeout(resolve, 1200));
 
       const result = await payBooking(booking.id);
@@ -176,7 +181,9 @@ export default function BookingModal({
                 ? 'Время бронирования истекло'
                 : booking
                   ? 'Оплата бронирования'
-                  : 'Бронирование номера'}
+                  : bookedRooms.length > 1
+                    ? 'Бронирование нескольких номеров'
+                    : 'Бронирование номера'}
           </h2>
 
           <button
@@ -214,11 +221,15 @@ export default function BookingModal({
                   </span>
                 </div>
 
-                <div className="flex justify-between gap-4">
-                  <span className="text-muted">Номер комнаты</span>
-                  <span className="font-medium text-navy">
-                    {room.number}
-                  </span>
+                <div>
+                  <span className="text-muted">Забронированные номера</span>
+                  <div className="font-medium text-navy mt-1">
+                    {bookedRooms.map((item) => (
+                      <div key={item.room_id}>
+                        № {item.number} - {item.room_type}
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="flex justify-between gap-4">
@@ -272,7 +283,7 @@ export default function BookingModal({
 
               <p className="text-muted mb-6">
                 Вы не успели оплатить бронирование за 15 минут.
-                Бронирование отменено, номер снова доступен для других гостей.
+                Бронирование отменено, номера снова доступны для других гостей.
               </p>
 
               <button
@@ -293,11 +304,15 @@ export default function BookingModal({
                   </span>
                 </div>
 
-                <div className="flex justify-between gap-4">
-                  <span className="text-muted">Номер комнаты</span>
-                  <span className="font-medium text-navy">
-                    {room.number}
-                  </span>
+                <div>
+                  <span className="text-muted">Забронированные номера</span>
+                  <div className="font-medium text-navy mt-1">
+                    {bookedRooms.map((item) => (
+                      <div key={item.room_id}>
+                        № {item.number} - {item.room_type}
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="flex justify-between gap-4">
@@ -356,18 +371,35 @@ export default function BookingModal({
                 <div className="flex justify-between items-start gap-4">
                   <div>
                     <h3 className="font-semibold text-navy">
-                      Номер {room.number}, {room.room_type}
+                      {bookedRooms.length > 1
+                        ? 'Выбранные номера'
+                        : `Номер ${room.number}, ${room.room_type}`}
                     </h3>
-                    <p className="text-sm text-muted mt-1">
+
+                    {bookedRooms.length > 1 && (
+                      <div className="mt-2 space-y-1">
+                        {bookedRooms.map((item) => (
+                          <p
+                            key={item.room_id}
+                            className="text-sm text-navy"
+                          >
+                            № {item.number} - {item.room_type} ({item.capacity} мест)
+                          </p>
+                        ))}
+                      </div>
+                    )}
+
+                    <p className="text-sm text-muted mt-2">
                       {formatDate(checkIn)} — {formatDate(checkOut)}
                     </p>
+
                     <p className="text-sm text-muted">
                       {guests} гостей
                     </p>
                   </div>
 
                   <p className="text-lg font-semibold text-fjord whitespace-nowrap">
-                    {Number(room.total_cost).toLocaleString('ru-RU')} ₽
+                    {totalCost.toLocaleString('ru-RU')} ₽
                   </p>
                 </div>
               </div>
