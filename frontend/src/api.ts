@@ -60,6 +60,35 @@ export async function findRooms(params: {
 }
 
 
+export async function findRoomsForGroup(params: {
+  checkIn: string;
+  checkOut: string;
+  hotelId: string;
+}): Promise<Room[]> {
+  const query = new URLSearchParams({
+    check_in: params.checkIn,
+    check_out: params.checkOut,
+  });
+
+  if (params.hotelId) {
+    query.set('hotel_id', params.hotelId);
+  }
+
+  const res = await fetch(
+    `${API_URL}/bookings/available-for-group?${query}`,
+  );
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new Error(
+      data?.error?.message ?? 'Не удалось найти номера для группы',
+    );
+  }
+
+  return res.json();
+}
+
+
 export type BookingCreateData = {
   room_ids: number[];
   check_in: string;
