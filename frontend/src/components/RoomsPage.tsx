@@ -10,15 +10,8 @@ import RoomModal from './RoomModal';
 import BookingModal from './BookingModal';
 import HotelFloorPlan from './HotelFloorPlan';
 
-// Фотографии стандартных номеров отеля
-const khibinyStandardImages = [
-  '/images/rooms/khibiny/standard-1.jpg',
-  '/images/rooms/khibiny/standard-2.jpg',
-  '/images/rooms/khibiny/standard-3.jpg',
-];
-
-// Фотографии остальных номеров
-const roomImages = [
+// Запасные фотографии, если у типа номера не заполнены image_urls
+const fallbackImages = [
   '/images/rooms/room-101-main.png',
   '/images/rooms/room-101-gallery.png',
 ];
@@ -291,12 +284,10 @@ export default function RoomsPage() {
 
           <div className="grid md:grid-cols-2 gap-6">
             {rooms.map((room) => {
-              const isKhibinyStandard =
-                room.hotel_id === 1 && room.room_type === 'Стандарт';
-
-              const images = isKhibinyStandard
-                ? khibinyStandardImages
-                : [roomImages[0]];
+              const images =
+                room.image_urls && room.image_urls.length > 0
+                  ? room.image_urls
+                  : fallbackImages;
 
               return (
                 <article
