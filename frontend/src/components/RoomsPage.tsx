@@ -538,12 +538,10 @@ export default function RoomsPage() {
 
                     <div className="grid md:grid-cols-2 gap-4 mb-5">
                       {combination.map((room) => {
-                        const isKhibinyStandard =
-                          room.hotel_id === 1 && room.room_type === 'Стандарт';
-
-                        const images = isKhibinyStandard
-                          ? khibinyStandardImages
-                          : [roomImages[0]];
+                        const images =
+  room.image_urls && room.image_urls.length > 0
+    ? room.image_urls
+    : fallbackImages;
 
                         return (
                           <div
