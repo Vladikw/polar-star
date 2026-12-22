@@ -28,3 +28,4 @@ class Employee(Base):
     first_name: Mapped[str] = mapped_column(String(100))
     middle_name: Mapped[str | None] = mapped_column(String(100))
     is_blocked: Mapped[bool] = mapped_column(server_default=text("false"))
+    email: Mapped[str | None] = mapped_column(String(254))
