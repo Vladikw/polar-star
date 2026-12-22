@@ -1,8 +1,11 @@
 import random
 import uuid
 from datetime import datetime
-from app.services.email_service import send_booking_confirmation
-
+from app.core.config import NOTIFY_EMAIL
+from app.services.email_service import (
+    send_booking_confirmation,
+    send_transfer_notification,
+)
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -776,6 +779,20 @@ def recalculate_booking_cost(db: Session, booking_id: int) -> dict:
         "message": "Стоимость бронирования пересчитана",
     }
 
+def _transfer_recipients(db: Session, new_hotel_id: int) -> list[str]:
+    """Руководитель (manager) + администраторы принимающего отеля."""
+    rows = db.execute(text("""
+        SELECT DISTINCT e.email
+        FROM employees e
+        JOIN roles ro ON ro.id = e.role_id
+        WHERE e.email IS NOT NULL AND e.email <> ''
+          AND NOT e.is_blocked
+          AND (ro.code = 'manager' OR (ro.code = 'admin' AND e.hotel_id = :hotel_id))
+    """), {"hotel_id": new_hotel_id}).mappings().all()
+    emails = [r["email"] for r in rows]
+    if not emails and NOTIFY_EMAIL:
+        emails = [x.strip() for x in NOTIFY_EMAIL.split(",") if x.strip()]
+    return emails
 
 def update_booking(db: Session, booking_id: int, cmd: "UpdateBooking") -> None:
     booking = db.execute(text("""
@@ -905,6 +922,25 @@ def update_booking(db: Session, booking_id: int, cmd: "UpdateBooking") -> None:
         if busy:
             raise RoomNotAvailableException(room["room_id"])
 
+        old_hotels = db.execute(text("""
+        SELECT h.id AS hotel_id, h.name AS hotel_name,
+               STRING_AGG(r.number, ', ' ORDER BY r.number) AS room_numbers
+        FROM booking_rooms br
+        JOIN rooms r ON r.id = br.room_id
+        JOIN hotels h ON h.id = r.hotel_id
+        WHERE br.booking_id = :id
+        GROUP BY h.id, h.name
+    """), {"id": booking_id}).mappings().all()
+    new_hotels = db.execute(text("""
+        SELECT h.id AS hotel_id, h.name AS hotel_name,
+               STRING_AGG(r.number, ', ' ORDER BY r.number) AS room_numbers
+        FROM rooms r
+        JOIN hotels h ON h.id = r.hotel_id
+        WHERE r.id = ANY(:room_ids)
+        GROUP BY h.id, h.name
+    """), {"room_ids": [r["room_id"] for r in target_rooms]}).mappings().all()
+    hotels_changed = {h["hotel_id"] for h in old_hotels} != {h["hotel_id"] for h in new_hotels}
+
     # Пересчитываем стоимость каждого номера
     from decimal import Decimal
 
@@ -954,19 +990,35 @@ def update_booking(db: Session, booking_id: int, cmd: "UpdateBooking") -> None:
         f"in={new_check_in}, out={new_check_out}, guests={new_guests}"
     )
 
+    action_type = "Перенос" if hotels_changed else "Изменение"
     db.execute(text("""
         INSERT INTO event_logs (
             employee_id, action_type, object_type,
             object_id, old_value, new_value
         )
-        VALUES (NULL, 'Изменение', 'booking', :id, :old_value, :new_value)
+        VALUES (NULL, :action_type, 'booking', :id, :old_value, :new_value)
     """), {
+        "action_type": action_type,
         "id": booking_id,
         "old_value": old_value,
         "new_value": new_value,
     })
 
     db.commit()
+
+    if hotels_changed:
+        try:
+            booking = get_booking(db, booking_id)
+            new_hotel = new_hotels[0]
+            old_hotel = old_hotels[0]
+            send_transfer_notification(
+                booking,
+                old_hotel["hotel_name"], old_hotel["room_numbers"],
+                new_hotel["hotel_name"], new_hotel["room_numbers"],
+                _transfer_recipients(db, new_hotel["hotel_id"]),
+            )
+        except Exception as exc:
+            print(f"[email] Не удалось отправить уведомление о переносе по брони {booking_id}: {exc}")
 
 
 def change_dates(
